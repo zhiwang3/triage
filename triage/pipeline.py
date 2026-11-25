@@ -18,13 +18,13 @@ def annotate_one(store, annotator, r, text, w):
     bad = extractor.verify_numbers(a.conclusion, text)
     store.x(
         "INSERT OR REPLACE INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,"
-        "conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,model_name,prompt_version) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,model_name,prompt_version,relevance,depth) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (r["id"], a.domain, int(a.is_action), int(a.is_fact), a.half_life, sc, lvl,
          a.conclusion, a.why, a.implication,
          json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
          int(a.structural), int(a.emotional), int(annotator.offline),
-         getattr(annotator, "name", ""), PROMPT_VERSION))
+         getattr(annotator, "name", ""), PROMPT_VERSION, int(a.relevance), int(a.depth)))
     store.x("UPDATE item SET annotated=1 WHERE id=?", (r["id"],))
     return a
 
@@ -40,17 +40,13 @@ def _apply_multi_source_bonus(store, ids, w):
         n, _ = merge.event_stats(store, ev)
         if n >= 2:
             for r in store.q(
-                """SELECT c.item_id, c.value_score, c.domain, c.structural, c.emotional, s.is_primary
+                """SELECT c.item_id, c.value_score, c.domain, c.structural, c.emotional,
+                          COALESCE(c.relevance,3) relevance, COALESCE(c.depth,3) depth, s.is_primary
                    FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE COALESCE(i.event_id, i.id)=?""", (ev,)):
-                # 重新计算基础分 + 多来源加分,避免重复累加
-                base = (w["domain_weight"].get(r["domain"], 1.0)
-                        + w["focus_bonus"].get(r["domain"], 0.0)
-                        + (w["primary_bonus"] if r["is_primary"] else 0)
-                        + (w["structural_bonus"] if r["structural"] else 0)
-                        - (w["emotional_penalty"] if r["emotional"] else 0))
-                new_sc = round(base + bonus, 2)
-                new_lvl = "high" if new_sc >= w["level"]["high"] else "mid" if new_sc >= w["level"]["mid"] else "low"
+                new_sc, new_lvl, _ = scorer.breakdown(
+                    r["domain"], bool(r["is_primary"]), bool(r["structural"]), bool(r["emotional"]), w,
+                    independent_sources=n, relevance=r["relevance"], depth=r["depth"])
                 store.x("UPDATE card SET value_score=?, value_level=? WHERE item_id=?", (new_sc, new_lvl, r["item_id"]))
 
 

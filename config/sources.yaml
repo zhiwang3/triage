@@ -23,13 +23,14 @@ sources:
     sample: samples/farnam_street.xml
   - id: stratechery
     name: Stratechery
-    status: enabled
+    status: paused
     primary_domain: 2
     is_primary: false
     purpose: research
     kind: text
     channel: {type: rss, url: "https://stratechery.com/feed/"}
     sample: samples/stratechery.xml
+    note: 付费墙截断摘要信息量不足,实测噪音偏高,暂暂停(可随时改回 enabled)
   - id: the_memo
     name: The Memo (Oaktree)
     status: enabled
@@ -72,13 +73,14 @@ sources:
   # ============================================================
   - id: bloomberg_yt
     name: Bloomberg Television (YouTube)
-    status: enabled
+    status: paused
     primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCIALMKvObZNtJ6AmdCLP7Lg"}
     sample: samples/bloomberg_yt.xml
+    note: 实测快讯噪音与重复度高,暂暂停(可随时改回 enabled)
   - id: ray_dalio_yt
     name: Principles by Ray Dalio (YouTube)
     status: enabled
@@ -144,13 +146,14 @@ sources:
     sample: samples/howard_marks_oaktree_yt.xml
   - id: gartner_yt
     name: Gartner (YouTube)
-    status: enabled
+    status: paused
     primary_domain: 2
     is_primary: true
     purpose: research
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?user=Gartnervideo"}
     sample: samples/gartner_yt.xml
+    note: 实测以公关/大会演讲为主,信息密度低,暂暂停(可随时改回 enabled)
   - id: knowledge_project_pod
     name: The Knowledge Project (播客)
     status: enabled

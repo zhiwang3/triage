@@ -22,6 +22,10 @@ def main():
     ev.add_argument("--models", default="gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest",
                     help="逗号分隔的模型列表,如 gemini:gemini-flash-latest,openai:deepseek-chat 或 offline")
     ev.add_argument("--limit", type=int, default=8, help="抽样篇数,默认 8")
+    bm = sub.add_parser("benchmark", help="用 data/golden_set.json 跑离线回归,对比改前改后精确率与召回率")
+    bm.add_argument("--model", help="指定模型,默认 Gemini")
+    bm.add_argument("--hard-only", action="store_true", help="只跑全部正向样本 + 改前误判为 high 的难负样本(省配额)")
+    bm.add_argument("--delay", type=float, default=4.2, help="每次请求间隔秒数,防 429")
     sub.add_parser("clear-personal", help="一键清除阅读日志与反馈")
     sub.add_parser("export", help="导出反馈与使用日志为 JSON")
     a = p.parse_args()
@@ -51,6 +55,17 @@ def main():
         specs = [x.strip() for x in a.models.split(",") if x.strip()]
         md = eval_mod.render_eval(eval_mod.run_eval(store, specs, limit=a.limit))
         out = DATA_DIR / f"model_eval_{time.strftime('%Y%m%d')}.md"
+        out.write_text(md, encoding="utf-8")
+        print(md)
+        print(f"已保存至: {out}")
+    elif a.cmd == "benchmark":
+        from . import benchmark as bm_mod, report as report_mod
+        items = bm_mod.load_golden()
+        if a.hard_only:
+            items = [x for x in items if x["fk"] in report_mod.POS or x.get("lv") == "high"]
+        res = bm_mod.run_benchmark(items, model_spec=a.model, delay=a.delay)
+        md = bm_mod.render_benchmark(res)
+        out = DATA_DIR / f"benchmark_{time.strftime('%Y%m%d_%H%M')}.md"
         out.write_text(md, encoding="utf-8")
         print(md)
         print(f"已保存至: {out}")

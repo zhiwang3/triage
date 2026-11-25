@@ -72,7 +72,9 @@ def create_app(store=None, weights=None, annotator=None):
             if d.get("domain") is not None:
                 _, _, parts = scorer.breakdown(
                     d["domain"], bool(d.get("is_primary")), bool(d.get("structural")),
-                    bool(d.get("emotional")), w, independent_sources=n_src)
+                    bool(d.get("emotional")), w, independent_sources=n_src,
+                    relevance=d.get("relevance") if d.get("relevance") is not None else 3,
+                    depth=d.get("depth") if d.get("depth") is not None else 3)
                 d["score_parts"] = " · ".join(parts)
             else:
                 d["score_parts"] = ""

@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS card(
   item_id INTEGER PRIMARY KEY, domain INT, is_action INT, is_fact INT, half_life TEXT,
   value_score REAL, value_level TEXT, conclusion TEXT, why TEXT, implication TEXT,
   numbers_json TEXT, number_warning INT DEFAULT 0, structural INT, emotional INT, offline INT DEFAULT 0,
-  model_name TEXT DEFAULT '', prompt_version TEXT DEFAULT '');
+  model_name TEXT DEFAULT '', prompt_version TEXT DEFAULT '', relevance INT DEFAULT 3, depth INT DEFAULT 3);
 CREATE TABLE IF NOT EXISTS placement(
   item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT);
 CREATE TABLE IF NOT EXISTS fetch_log(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, run_at TEXT, run_date TEXT, ok INT, error TEXT, n_items INT);
@@ -39,6 +39,8 @@ MIGRATIONS = {
     "card": [
         ("model_name", "TEXT DEFAULT ''"),
         ("prompt_version", "TEXT DEFAULT ''"),
+        ("relevance", "INT DEFAULT 3"),
+        ("depth", "INT DEFAULT 3"),
     ],
     "feedback": [
         ("revoked", "INT DEFAULT 0"),

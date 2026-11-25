@@ -59,9 +59,9 @@ def test_meta_only_never_in_headlines():
 
 def test_pipeline_samples(store):
     ann = OfflineAnnotator()
-    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text" and s["status"] == "enabled"]
     r = run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)
-    assert r["failed"] == [] and r["new"] == 9
+    assert r["failed"] == [] and r["new"] == 8
     assert 0 < r["headlines"] <= 7
     assert run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)["skipped"]
     r2 = run_window(store, ann, "noon", use_samples=True, today="2026-11-23", sources=srcs)
@@ -73,7 +73,9 @@ def test_pipeline_samples(store):
 def test_phase2_merge_video_and_rest(store):
     ann = OfflineAnnotator()
     w2 = dict(W, max_annotate_per_run=30)
-    r = run_window(store, ann, "morning", use_samples=True, today="2026-11-25", w=w2)
+    # 临时启用 stratechery/bloomberg_yt 专门测试跨来源事件合并
+    srcs = [dict(s, status="enabled") if s["id"] in ("stratechery", "bloomberg_yt") else s for s in load_sources()]
+    r = run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs, w=w2)
     assert r["failed"] == []
     # stratechery / bloomberg_yt / sharp_tech_pod 报道同一半导体出口政策事件,应发生跨来源合并
     assert r["merged"] >= 1
@@ -201,7 +203,7 @@ def test_feedback_undo_and_archive_transparency(store):
     c = TestClient(create_app(store, W, annotator=ann))
     # 归档/淘汰透明页能看到未展示条目、分数拆解及模型/Prompt 版本,且支持按日期筛选
     arch = c.get("/archive?status=dropped&date=2026-11-25").text
-    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v2.5" in arch
+    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.0" in arch
     assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
     # 今日全部视图
     all_html = c.get("/?window=all&date=2026-11-25").text
@@ -232,4 +234,18 @@ def test_model_eval_benchmark(store):
     data = eval_mod.run_eval(store, ["offline"], limit=3)
     md = eval_mod.render_eval(data)
     assert "多模型对比评测报告" in md and "offline:rule" in md
+
+
+def test_relevance_depth_hard_gate():
+    # 哪怕是领域 5 + 一手来源 + 结构性事件,只要相关度<=2(如纯物理黑洞论文)或深度<=2,一票降级为 low
+    bad_rel = Annotation(domain=5, is_action=False, is_fact=True, half_life="long",
+                         relevance=1, depth=5, conclusion="c", why="w", implication="i", structural=True)
+    sc, lvl = scorer.score(bad_rel, True, W)
+    assert lvl == "low" and sc <= 2.0
+    # 领域 8 原本只有 2.5 分(mid),高相关+高深度可抬升进 high
+    gem = Annotation(domain=8, is_action=False, is_fact=False, half_life="long",
+                     relevance=5, depth=5, conclusion="c", why="w", implication="i")
+    sc2, lvl2 = scorer.score(gem, False, W)
+    assert lvl2 == "high" and scorer.eligible("morning", lvl2, "long")
+
 
