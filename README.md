@@ -33,10 +33,12 @@
 ```
 浏览器打开：**[http://127.0.0.1:8765](http://127.0.0.1:8765)**
 
-- 首页 `/`：早/午/晚三个窗口、手动转发入口、多来源合并展示（可展开查看所有原条目）。
+- 首页 `/`：支持“今日全部”及早/午/晚窗口、手动转发入口、多来源合并展示、每条卡片附“评分透明”拆解；反馈点击后锁定并支持一键撤销，读后弹窗居中。
+- 历史与淘汰区 `/archive`：永久查看所有历史文章与被淘汰/折叠条目，公开每条的打分公式拆解与淘汰理由，支持关键词搜索和误杀纠偏反馈。
 - 休息区 `/rest`：独立放松入口，只列标题、不进分级、每次最多 10 条、每日默认限时 30 分钟。
 - 来源评估 `/report`：查看各来源的条目分布与系统判断一致率（反馈不足 10 条时明确标出“不下结论”）。
 - 日历提醒 `/reminders.ics`：导入系统日历接收轻量窗口提醒。
+- **博主置顶**：在 `config/sources.yaml` 中给任意来源加上 `pinned: true`，其动态将强制进入头条。
 
 ---
 
@@ -73,5 +75,6 @@
 ## 4. 其它实用命令
 
 - **生成信息源价值评估报告（Markdown）**：`.\.venv\Scripts\python -m triage report`
+- **多模型对比评测**：`.\.venv\Scripts\python -m triage eval --models gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest --limit 8`（支持任意 OpenAI 兼容模型，配置 `OPENAI_API_KEY` + `OPENAI_BASE_URL` 后传 `openai:deepseek-chat` 等）
 - **导出个人阅读与反馈日志**：`.\.venv\Scripts\python -m triage export`
 - **一键清除个人阅读日志与反馈**：`.\.venv\Scripts\python -m triage clear-personal`

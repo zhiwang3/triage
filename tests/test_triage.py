@@ -173,3 +173,51 @@ def test_gemini_schema_accepted():
     types.GenerateContentConfig(system_instruction=SYSTEM, response_mime_type="application/json", response_schema=Annotation)
     with pytest.raises(Exception):
         Annotation(domain=7, is_action=True, is_fact=True, half_life="short", conclusion="a", why="b", implication="c")
+
+
+def test_pinned_creator_forces_headline():
+    cands = [
+        {"id": 1, "published_at": "2026-11-25", "value_score": 2.0, "value_level": "low", "half_life": "short", "meta_only": 1, "pinned": 1},
+        {"id": 2, "published_at": "2026-11-25", "value_score": 6.0, "value_level": "high", "half_life": "medium", "meta_only": 0, "pinned": 0},
+    ]
+    h, _, _ = scorer.select(cands, "morning", W)
+    assert [x["id"] for x in h] == [1, 2]
+
+
+def test_feedback_undo_and_archive_transparency(store):
+    ann = OfflineAnnotator()
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
+    run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs)
+    c = TestClient(create_app(store, W, annotator=ann))
+    # 归档/淘汰透明页能看到未展示条目及分数拆解
+    arch = c.get("/archive?status=dropped").text
+    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch
+    # 今日全部视图
+    all_html = c.get("/?window=all&date=2026-11-25").text
+    assert "今日全部" in all_html and "评分透明" in all_html
+    # 反馈锁定 + 撤销
+    iid = store.q("SELECT item_id FROM placement WHERE tier='headline' LIMIT 1")[0]["item_id"]
+    r_fb = c.post("/feedback", data={"item_id": iid, "kind": "worth"})
+    assert r_fb.json()["ok"] and r_fb.json()["label"] == "值得"
+    assert 'data-recorded="值得"' in c.get("/?window=morning&date=2026-11-25").text
+    r_undo = c.delete(f"/feedback/{iid}")
+    assert r_undo.json()["removed"] == 1
+    assert 'data-recorded=""' in c.get("/?window=morning&date=2026-11-25").text
+
+
+def test_traditional_to_simplified():
+    from triage.fetcher import to_simplified
+    assert to_simplified("營養餐十五年——改革、博弈、制度重塑") == "营养餐十五年——改革、博弈、制度重塑"
+
+
+def test_model_eval_benchmark(store):
+    from triage import eval as eval_mod
+    ann = OfflineAnnotator()
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
+    run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs)
+    iid = store.q("SELECT id FROM item LIMIT 1")[0]["id"]
+    store.add_feedback(iid, "worth")
+    data = eval_mod.run_eval(store, ["offline"], limit=3)
+    md = eval_mod.render_eval(data)
+    assert "多模型对比评测报告" in md and "offline:rule" in md
+

@@ -12,24 +12,28 @@ def main():
     r = sub.add_parser("run", help="采集并生成某窗口")
     r.add_argument("--window", required=True, choices=["morning", "noon", "evening"])
     r.add_argument("--samples", action="store_true", help="使用 samples/ 样例数据,不联网")
-    r.add_argument("--offline", action="store_true", help="不调用 Gemini,用规则替身(仅测试)")
+    r.add_argument("--offline", action="store_true", help="不调用大模型,用规则替身(仅测试)")
+    r.add_argument("--model", help="指定标注模型,如 gemini:gemini-flash-latest 或 openai:deepseek-chat")
     r.add_argument("--force", action="store_true")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8765)
     sub.add_parser("report", help="生成信息源价值评估报告(Markdown)")
+    ev = sub.add_parser("eval", help="多模型对比评测(抽样本地文章跑多个模型并生成对照报告)")
+    ev.add_argument("--models", default="gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest",
+                    help="逗号分隔的模型列表,如 gemini:gemini-flash-latest,openai:deepseek-chat 或 offline")
+    ev.add_argument("--limit", type=int, default=8, help="抽样篇数,默认 8")
     sub.add_parser("clear-personal", help="一键清除阅读日志与反馈")
     sub.add_parser("export", help="导出反馈与使用日志为 JSON")
     a = p.parse_args()
     store = Store(DATA_DIR / "triage.db")
 
     if a.cmd == "run":
+        from .llm import make_annotator
         from .pipeline import run_window
-        if a.offline or a.samples and not os.environ.get("GEMINI_API_KEY"):
-            from .llm import OfflineAnnotator
-            ann = OfflineAnnotator()
+        if a.offline or (a.samples and not a.model and not os.environ.get("GEMINI_API_KEY")):
+            ann = make_annotator("offline")
         else:
-            from .llm import GeminiAnnotator
-            ann = GeminiAnnotator()
+            ann = make_annotator(a.model)
         print(run_window(store, ann, a.window, use_samples=a.samples, force=a.force))
     elif a.cmd == "serve":
         import uvicorn
@@ -39,6 +43,14 @@ def main():
         from . import report as report_mod
         md = report_mod.render(report_mod.build(store))
         out = DATA_DIR / f"source_report_{time.strftime('%Y%m%d')}.md"
+        out.write_text(md, encoding="utf-8")
+        print(md)
+        print(f"已保存至: {out}")
+    elif a.cmd == "eval":
+        from . import eval as eval_mod
+        specs = [x.strip() for x in a.models.split(",") if x.strip()]
+        md = eval_mod.render_eval(eval_mod.run_eval(store, specs, limit=a.limit))
+        out = DATA_DIR / f"model_eval_{time.strftime('%Y%m%d')}.md"
         out.write_text(md, encoding="utf-8")
         print(md)
         print(f"已保存至: {out}")

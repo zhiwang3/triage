@@ -8,7 +8,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import merge, pipeline, report as report_mod
+from . import merge, pipeline, report as report_mod, scorer
 from .config import DATA_DIR, load_weights
 from .db import Store
 
@@ -16,6 +16,21 @@ TPL = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 DOMAIN = {1: "宏观", 2: "产业", 3: "金融", 4: "城市", 5: "AI/能力", 8: "认知"}
 HL = {"short": "短", "medium": "中", "long": "长"}
 KIND = {"text": "", "video": "视频", "podcast": "播客"}
+FB_LABEL = {
+    "worth": "值得",
+    "not_needed": "没必要",
+    "move_up": "该更靠前",
+    "post_read_worth": "看完：值得",
+    "post_read_not": "看完：不值得",
+}
+TIER_REASON = {
+    "headline": "入选头条",
+    "secondary": "入选二级",
+    "overflow": "超出窗口配额被折叠",
+    "archive": "低价值或晚间结束后归档",
+    "merged": "已合并入同事件代表卡片",
+    None: "尚未分配窗口",
+}
 
 
 def current_window(w, now=None):
@@ -41,50 +56,110 @@ def create_app(store=None, weights=None, annotator=None):
     w = weights or load_weights()
     app = FastAPI(title="个人信息分诊助手")
 
-    def fetch_rows(date, window, tier):
-        rows = store.q(
-            """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,COALESCE(i.event_id,i.id) ev,
-                      s.name sname,s.is_primary,c.* FROM placement p
-               JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
-               WHERE p.run_date=? AND p.window=? AND p.tier=? ORDER BY p.rank""", (date, window, tier))
+    def enrich(rows):
+        ids = [r["id"] for r in rows]
+        fb_map = store.latest_feedback_map(ids)
         out = []
         for r in rows:
             d = dict(r)
-            d["numbers"] = json.loads(d["numbers_json"] or "[]")
-            d["domain_name"] = DOMAIN.get(d["domain"], "")
-            d["hl_name"] = HL.get(d["half_life"], "")
-            d["kind_name"] = KIND.get(d["kind"], "")
-            n_src, n_res = merge.event_stats(store, d["ev"])
+            d["numbers"] = json.loads(d.get("numbers_json") or "[]")
+            d["domain_name"] = DOMAIN.get(d.get("domain"), "未分类")
+            d["hl_name"] = HL.get(d.get("half_life"), "")
+            d["kind_name"] = KIND.get(d.get("kind"), "")
+            ev = d.get("ev") or d["id"]
+            n_src, n_res = merge.event_stats(store, ev)
             d["n_sources"], d["n_research"] = n_src, n_res
+            if d.get("domain") is not None:
+                _, _, parts = scorer.breakdown(
+                    d["domain"], bool(d.get("is_primary")), bool(d.get("structural")),
+                    bool(d.get("emotional")), w, independent_sources=n_src)
+                d["score_parts"] = " · ".join(parts)
+            else:
+                d["score_parts"] = ""
             if n_src > 1:
                 d["event_items"] = [dict(x) for x in store.q(
                     """SELECT i.id, i.title, s.name sname, s.purpose FROM item i JOIN source s ON s.id=i.source_id
-                       WHERE COALESCE(i.event_id,i.id)=? ORDER BY i.id""", (d["ev"],))]
+                       WHERE COALESCE(i.event_id,i.id)=? ORDER BY i.id""", (ev,))]
             else:
                 d["event_items"] = []
+            fb = fb_map.get(d["id"])
+            if fb:
+                lbl = FB_LABEL.get(fb["kind"], fb["kind"])
+                d["my_fb"] = f"{lbl}（{fb['reason']}）" if fb.get("reason") else lbl
+            else:
+                d["my_fb"] = ""
+            d["tier_reason"] = TIER_REASON.get(d.get("tier"), d.get("tier") or "")
+            if d.get("meta_only") and d.get("tier") in ("secondary", "overflow", "archive"):
+                d["tier_reason"] += "（视频/播客仅标题简介默认不进头条）"
             out.append(d)
         return out
+
+    def fetch_rows(date, window, tier):
+        if window == "all":
+            rows = store.q(
+                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,COALESCE(i.event_id,i.id) ev,
+                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
+                   JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
+                   WHERE p.run_date=? AND p.tier=? ORDER BY s.pinned DESC, c.value_score DESC, p.rank""", (date, tier))
+        else:
+            rows = store.q(
+                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,COALESCE(i.event_id,i.id) ev,
+                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
+                   JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
+                   WHERE p.run_date=? AND p.window=? AND p.tier=? ORDER BY p.rank""", (date, window, tier))
+        return enrich(rows)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, window: str = None, date: str = None):
         if not window:
             window, date = current_window(w)
         date = date or time.strftime("%Y-%m-%d")
-        if window not in w["windows"]:
+        if window != "all" and window not in w["windows"]:
             window = None
-        ctx = {"windows": w["windows"], "window": window, "date": date, "wcfg": w["windows"].get(window)}
+        wcfg = {"label": "今日全部", "minutes": "约 15-20"} if window == "all" else w["windows"].get(window)
+        ctx = {"windows": w["windows"], "window": window, "date": date, "wcfg": wcfg}
         if window:
             heads = fetch_rows(date, window, "headline")
             sec = fetch_rows(date, window, "secondary")
-            over = store.q("SELECT COUNT(*) n FROM placement WHERE run_date=? AND window=? AND tier='overflow'", (date, window))[0]["n"]
-            generated = bool(store.q("SELECT 1 FROM placement WHERE run_date=? AND window=? LIMIT 1", (date, window))) or \
-                bool(store.q("SELECT 1 FROM fetch_log WHERE run_date=? LIMIT 1", (date,)))
+            if window == "all":
+                over = store.q("SELECT COUNT(*) n FROM placement WHERE run_date=? AND tier='overflow'", (date,))[0]["n"]
+                generated = bool(heads or sec or store.q("SELECT 1 FROM fetch_log WHERE run_date=? LIMIT 1", (date,)))
+            else:
+                over = store.q("SELECT COUNT(*) n FROM placement WHERE run_date=? AND window=? AND tier='overflow'", (date, window))[0]["n"]
+                generated = bool(store.q("SELECT 1 FROM placement WHERE run_date=? AND window=? LIMIT 1", (date, window))) or \
+                    bool(store.q("SELECT 1 FROM fetch_log WHERE run_date=? LIMIT 1", (date,)))
             fails = store.q("""SELECT s.name, f.error FROM fetch_log f JOIN source s ON s.id=f.source_id
                 WHERE f.run_date=? AND f.ok=0 AND f.id IN (SELECT MAX(id) FROM fetch_log WHERE run_date=? GROUP BY source_id)""", (date, date))
             offline = any(r["offline"] for r in heads + sec)
             ctx.update(heads=heads, sec=sec, over=over, fails=fails, generated=generated, offline=offline)
             store.log_usage("page_open", window)
         return TPL.TemplateResponse(request, "index.html", ctx)
+
+    @app.get("/archive", response_class=HTMLResponse)
+    def archive(request: Request, status: str = "dropped", q: str = ""):
+        """历史与淘汰透明页:让用户随时核查被淘汰/折叠的条目及具体打分拆解,建立对 AI 判断的信任。"""
+        where = ["i.is_rest=0"]
+        args = []
+        if status == "dropped":
+            where.append("(p.tier IN ('archive','overflow','merged') OR p.tier IS NULL)")
+        elif status == "shown":
+            where.append("p.tier IN ('headline','secondary')")
+        if q.strip():
+            like = f"%{q.strip()}%"
+            where.append("(i.title LIKE ? OR COALESCE(c.conclusion,'') LIKE ? OR s.name LIKE ?)")
+            args.extend([like, like, like])
+        rows = store.q(
+            f"""SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,COALESCE(i.event_id,i.id) ev,
+                       s.name sname,s.is_primary,s.pinned,p.run_date,p.window pwin,p.tier,c.*
+                FROM item i JOIN source s ON s.id=i.source_id
+                LEFT JOIN card c ON c.item_id=i.id LEFT JOIN placement p ON p.item_id=i.id
+                WHERE {' AND '.join(where)}
+                ORDER BY i.id DESC LIMIT 120""", tuple(args))
+        items = enrich(rows)
+        return TPL.TemplateResponse(request, "archive.html", {
+            "windows": w["windows"], "items": items, "status": status, "q": q.strip(),
+            "today": time.strftime("%Y-%m-%d"),
+        })
 
     @app.get("/rest", response_class=HTMLResponse)
     def rest(request: Request):
@@ -114,10 +189,17 @@ def create_app(store=None, weights=None, annotator=None):
 
     @app.post("/feedback")
     def feedback(item_id: int = Form(...), kind: str = Form(...), reason: str = Form(None)):
-        if kind not in ("worth", "not_needed", "move_up", "post_read_worth", "post_read_not"):
+        if kind not in FB_LABEL:
             return JSONResponse({"ok": False}, status_code=400)
-        store.add_feedback(item_id, kind, reason)
-        return {"ok": True}
+        fid = store.add_feedback(item_id, kind, reason)
+        lbl = FB_LABEL[kind]
+        text = f"{lbl}（{reason}）" if reason else lbl
+        return {"ok": True, "id": fid, "label": text}
+
+    @app.delete("/feedback/{item_id}")
+    def undo_feedback(item_id: int):
+        n = store.undo_feedback(item_id)
+        return {"ok": True, "removed": n}
 
     @app.get("/go/{item_id}")
     def go(item_id: int):

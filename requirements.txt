@@ -11,3 +11,4 @@ python-multipart
 pydantic
 pytest
 lxml_html_clean
+zhconv

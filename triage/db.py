@@ -4,7 +4,7 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source(id TEXT PRIMARY KEY, name TEXT, status TEXT, primary_domain INT, is_primary INT,
-  purpose TEXT DEFAULT 'consume', kind TEXT DEFAULT 'text', is_rest INT DEFAULT 0);
+  purpose TEXT DEFAULT 'consume', kind TEXT DEFAULT 'text', is_rest INT DEFAULT 0, pinned INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS item(
   id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, url TEXT UNIQUE, title TEXT,
   published_at TEXT, fetched_at TEXT, summary_text TEXT, content_hash TEXT, read_minutes INT,
@@ -21,10 +21,20 @@ CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_i
 CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
 """
 
-# 旧库升级:第二阶段新增列
+# 旧库升级:第二/2.5阶段新增列
 MIGRATIONS = {
-    "source": [("purpose", "TEXT DEFAULT 'consume'"), ("kind", "TEXT DEFAULT 'text'"), ("is_rest", "INT DEFAULT 0")],
-    "item": [("kind", "TEXT DEFAULT 'text'"), ("meta_only", "INT DEFAULT 0"), ("is_rest", "INT DEFAULT 0"), ("event_id", "INT")],
+    "source": [
+        ("purpose", "TEXT DEFAULT 'consume'"),
+        ("kind", "TEXT DEFAULT 'text'"),
+        ("is_rest", "INT DEFAULT 0"),
+        ("pinned", "INT DEFAULT 0"),
+    ],
+    "item": [
+        ("kind", "TEXT DEFAULT 'text'"),
+        ("meta_only", "INT DEFAULT 0"),
+        ("is_rest", "INT DEFAULT 0"),
+        ("event_id", "INT"),
+    ],
 }
 
 
@@ -56,9 +66,12 @@ class Store:
 
     def sync_sources(self, sources):
         for s in sources:
-            self.x("INSERT OR REPLACE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest) VALUES(?,?,?,?,?,?,?,?)",
-                   (s["id"], s["name"], s["status"], s["primary_domain"], int(s["is_primary"]),
-                    s.get("purpose", "consume"), s.get("kind", "text"), int(bool(s.get("rest", False)))))
+            self.x(
+                "INSERT OR REPLACE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest,pinned) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (s["id"], s["name"], s["status"], s["primary_domain"], int(s["is_primary"]),
+                 s.get("purpose", "consume"), s.get("kind", "text"), int(bool(s.get("rest", False))),
+                 int(bool(s.get("pinned", False)))))
 
     def add_item(self, source_id, url, title, published_at, text, content_hash, read_minutes,
                  kind="text", meta_only=False, is_rest=False):
@@ -84,7 +97,25 @@ class Store:
         self.x("INSERT INTO usage_log(event,window,item_id,ts) VALUES(?,?,?,?)", (event, window, item_id, now()))
 
     def add_feedback(self, item_id, kind, reason=None):
-        self.x("INSERT INTO feedback(item_id,kind,reason,ts) VALUES(?,?,?,?)", (item_id, kind, reason, now()))
+        cur = self.x("INSERT INTO feedback(item_id,kind,reason,ts) VALUES(?,?,?,?)", (item_id, kind, reason, now()))
+        return cur.lastrowid
+
+    def undo_feedback(self, item_id):
+        """撤销该条目最近一次反馈,返回被删除的行数。"""
+        r = self.q("SELECT id FROM feedback WHERE item_id=? ORDER BY id DESC LIMIT 1", (item_id,))
+        if not r:
+            return 0
+        self.x("DELETE FROM feedback WHERE id=?", (r[0]["id"],))
+        return 1
+
+    def latest_feedback_map(self, item_ids):
+        if not item_ids:
+            return {}
+        rows = self.q(
+            f"SELECT item_id, kind, reason FROM feedback WHERE id IN "
+            f"(SELECT MAX(id) FROM feedback WHERE item_id IN ({','.join('?'*len(item_ids))}) GROUP BY item_id)",
+            tuple(item_ids))
+        return {r["item_id"]: {"kind": r["kind"], "reason": r["reason"]} for r in rows}
 
     def clear_personal(self):
         for t in ("feedback", "usage_log"):

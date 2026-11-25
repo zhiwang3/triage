@@ -134,8 +134,8 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         _apply_multi_source_bonus(store, newly_annotated, w)
 
     cands = [dict(r) for r in store.q(
-        "SELECT i.id, i.published_at, i.meta_only, i.event_id, c.value_score, c.value_level, c.half_life "
-        "FROM item i JOIN card c ON c.item_id=i.id WHERE i.assigned=0 AND i.is_rest=0")]
+        "SELECT i.id, i.published_at, i.meta_only, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life "
+        "FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id WHERE i.assigned=0 AND i.is_rest=0")]
     if force:
         store.x("DELETE FROM placement WHERE run_date=? AND window=?", (today, window))
     reps, merged_ids = _dedup_by_event(store, cands)

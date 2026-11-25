@@ -9,7 +9,8 @@ ul{list-style:none;padding:0}li{background:#fff;border:1px solid #e3e3dc;border-
 .end{text-align:center;color:#777;margin:28px 0}
 </style></head><body>
 <h2>休息区</h2>
-<nav>{% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
+<nav><a href="/?window=all">今日全部</a> {% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
+<a href="/archive">历史/淘汰</a>
 <a href="/rest" class="on">休息区</a>
 <a href="/report">来源评估</a>
 <a href="/reminders.ics">日历提醒</a></nav>

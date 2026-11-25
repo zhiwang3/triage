@@ -13,8 +13,18 @@ from .config import ROOT
 UA = {"User-Agent": "Mozilla/5.0 (personal-triage-assistant; read-only)"}
 
 
+def to_simplified(text):
+    if not text:
+        return text
+    try:
+        import zhconv
+        return zhconv.convert(text, "zh-cn")
+    except Exception:
+        return text
+
+
 def _clean(html):
-    return re.sub(r"\n{3,}", "\n\n", BeautifulSoup(html or "", "html.parser").get_text("\n")).strip()
+    return to_simplified(re.sub(r"\n{3,}", "\n\n", BeautifulSoup(html or "", "html.parser").get_text("\n")).strip())
 
 
 def _http(url, timeout=20):
@@ -67,7 +77,7 @@ def parse_feed_bytes(data, limit, max_age_days, now=None, fetch_page=True):
             body = _page_text(link) or body
         if not link or not e.get("title"):
             continue
-        out.append({"url": link, "title": e.title.strip(), "text": body,
+        out.append({"url": link, "title": to_simplified(e.title.strip()), "text": to_simplified(body),
                     "published_at": ts.isoformat() if ts else None})
         if len(out) >= limit:
             break
@@ -95,7 +105,7 @@ def fetch_html_article(url):
     title = (og["content"] if og and og.get("content") else (soup.title.string if soup.title else url)).strip()
     pub = soup.find("meta", property="article:published_time")
     text = trafilatura.extract(html) or ""
-    return {"url": url, "title": title, "text": text,
+    return {"url": url, "title": to_simplified(title), "text": to_simplified(text),
             "published_at": pub["content"] if pub and pub.get("content") else None}
 
 
