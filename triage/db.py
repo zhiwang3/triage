@@ -1,0 +1,95 @@
+import sqlite3
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS source(id TEXT PRIMARY KEY, name TEXT, status TEXT, primary_domain INT, is_primary INT,
+  purpose TEXT DEFAULT 'consume', kind TEXT DEFAULT 'text', is_rest INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS item(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, url TEXT UNIQUE, title TEXT,
+  published_at TEXT, fetched_at TEXT, summary_text TEXT, content_hash TEXT, read_minutes INT,
+  annotated INT DEFAULT 0, assigned INT DEFAULT 0,
+  kind TEXT DEFAULT 'text', meta_only INT DEFAULT 0, is_rest INT DEFAULT 0, event_id INT);
+CREATE TABLE IF NOT EXISTS card(
+  item_id INTEGER PRIMARY KEY, domain INT, is_action INT, is_fact INT, half_life TEXT,
+  value_score REAL, value_level TEXT, conclusion TEXT, why TEXT, implication TEXT,
+  numbers_json TEXT, number_warning INT DEFAULT 0, structural INT, emotional INT, offline INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS placement(
+  item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT);
+CREATE TABLE IF NOT EXISTS fetch_log(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, run_at TEXT, run_date TEXT, ok INT, error TEXT, n_items INT);
+CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
+"""
+
+# 旧库升级:第二阶段新增列
+MIGRATIONS = {
+    "source": [("purpose", "TEXT DEFAULT 'consume'"), ("kind", "TEXT DEFAULT 'text'"), ("is_rest", "INT DEFAULT 0")],
+    "item": [("kind", "TEXT DEFAULT 'text'"), ("meta_only", "INT DEFAULT 0"), ("is_rest", "INT DEFAULT 0"), ("event_id", "INT")],
+}
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+class Store:
+    def __init__(self, path):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.c = sqlite3.connect(str(path), check_same_thread=False)
+        self.c.row_factory = sqlite3.Row
+        self.c.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r["name"] for r in self.c.execute(f"PRAGMA table_info({table})")}
+            for name, decl in cols:
+                if name not in have:
+                    self.c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        self.c.commit()
+
+    def q(self, sql, args=()):
+        return self.c.execute(sql, args).fetchall()
+
+    def x(self, sql, args=()):
+        cur = self.c.execute(sql, args)
+        self.c.commit()
+        return cur
+
+    def sync_sources(self, sources):
+        for s in sources:
+            self.x("INSERT OR REPLACE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest) VALUES(?,?,?,?,?,?,?,?)",
+                   (s["id"], s["name"], s["status"], s["primary_domain"], int(s["is_primary"]),
+                    s.get("purpose", "consume"), s.get("kind", "text"), int(bool(s.get("rest", False)))))
+
+    def add_item(self, source_id, url, title, published_at, text, content_hash, read_minutes,
+                 kind="text", meta_only=False, is_rest=False):
+        """返回 item id;URL 已存在则返回 None(去重)。全文不入库,只存摘要片段。休息区条目不参与分级。"""
+        try:
+            cur = self.x(
+                "INSERT INTO item(source_id,url,title,published_at,fetched_at,summary_text,content_hash,read_minutes,"
+                "kind,meta_only,is_rest,annotated,assigned) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (source_id, url, title, published_at, now(), text[:1500], content_hash, read_minutes,
+                 kind, int(meta_only), int(is_rest), int(is_rest), int(is_rest)))
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            return None
+
+    def hash_exists(self, h):
+        return bool(self.q("SELECT 1 FROM item WHERE content_hash=?", (h,)))
+
+    def log_fetch(self, source_id, ok, error, n, run_date):
+        self.x("INSERT INTO fetch_log(source_id,run_at,run_date,ok,error,n_items) VALUES(?,?,?,?,?,?)",
+               (source_id, now(), run_date, int(ok), error, n))
+
+    def log_usage(self, event, window=None, item_id=None):
+        self.x("INSERT INTO usage_log(event,window,item_id,ts) VALUES(?,?,?,?)", (event, window, item_id, now()))
+
+    def add_feedback(self, item_id, kind, reason=None):
+        self.x("INSERT INTO feedback(item_id,kind,reason,ts) VALUES(?,?,?,?)", (item_id, kind, reason, now()))
+
+    def clear_personal(self):
+        for t in ("feedback", "usage_log"):
+            self.x(f"DELETE FROM {t}")
+
+    def purge_old_logs(self, days=365):
+        for t in ("feedback", "usage_log"):
+            self.x(f"DELETE FROM {t} WHERE ts < datetime('now','-{int(days)} days')")

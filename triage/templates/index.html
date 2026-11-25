@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>信息分诊</title>
+<style>
+body{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#222;background:#fafaf7}
+nav a{margin-right:14px;color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border-bottom:2px solid #333}
+.card{background:#fff;border:1px solid #e3e3dc;border-radius:8px;padding:14px 16px;margin:12px 0}
+.tag{font-size:12px;color:#666}.why,.imp{color:#444;margin:4px 0}.meta{font-size:12px;color:#888;margin-top:6px}
+.fb button{margin-right:6px;border:1px solid #ccc;background:#fff;border-radius:4px;padding:2px 8px;cursor:pointer}
+.fb button.done{background:#e8f0e8}
+.warn{background:#fff4e0;border:1px solid #f0d49a;border-radius:6px;padding:8px 12px;margin:10px 0;font-size:13px}
+.banner{background:#eef;padding:6px 12px;border-radius:6px;font-size:13px}
+details.sec{border-bottom:1px solid #e3e3dc;padding:6px 0}details.sec summary{cursor:pointer}
+.end{text-align:center;color:#777;margin:32px 0}.num{font-size:12px;color:#555;border-left:3px solid #ddd;padding-left:8px;margin:3px 0}
+#postread{position:fixed;right:16px;bottom:16px;background:#fff;border:1px solid #bbb;border-radius:8px;padding:12px;display:none;box-shadow:0 2px 8px #0002}
+</style></head><body>
+<h2>个人信息分诊</h2>
+<nav>{% for k,v in windows.items() %}<a href="/?window={{k}}&date={{date}}" class="{{'on' if k==window}}">{{v.label}} {{v.time}}</a>{% endfor %}
+<a href="/reminders.ics">日历提醒</a></nav>
+{% if not window %}
+<p>今天的第一个窗口(早 {{windows.morning.time}})还没到。</p>
+{% else %}
+<p class="tag">{{date}} · {{wcfg.label}} · 预计 {{wcfg.minutes}} 分钟 · 头条 {{heads|length}} 条 · 二级 {{sec|length}} 条{% if over %} · 还有 {{over}} 条未展示{% endif %}</p>
+{% if offline %}<div class="banner">离线样例模式:标签由规则替身生成,未经大模型判断。</div>{% endif %}
+{% for f in fails %}<div class="warn">采集失败:{{f.name}}({{f.error}})</div>{% endfor %}
+{% if not generated %}<div class="warn">本窗口尚未生成。请先运行 <code>python -m triage run --window {{window}}</code>。</div>
+{% elif not heads and not sec %}<p>今天没有值得看的。</p>{% endif %}
+
+{% for c in heads %}
+<div class="card" data-id="{{c.id}}">
+  <div class="tag">【{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · {{'行动' if c.is_action else '背景'}} · 半衰期{{c.hl_name}}】</div>
+  <h3 style="margin:4px 0">{{c.title}}</h3>
+  <div><b>结论:</b>{{c.conclusion}}{% if c.number_warning %} <span class="tag">⚠ 含未能在原文核实的数字,请以原文为准</span>{% endif %}</div>
+  <div class="why"><b>为什么值得看:</b>{{c.why}}</div>
+  <div class="imp"><b>对我的含义:</b>{{c.implication}}</div>
+  {% for n in c.numbers %}<div class="num">原文:{{n}}</div>{% endfor %}
+  <div class="meta">{{c.sname}}{{' · 一手来源' if c.is_primary}} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  <div class="fb" style="margin-top:8px">
+    <button onclick="fb({{c.id}},'worth',this)">值得</button>
+    <select onchange="if(this.value)fb({{c.id}},'not_needed',this,this.value)"><option value="">没必要 ▾</option><option>重复</option><option>与我无关</option><option>太浅</option><option>情绪化</option><option>时机不对</option></select>
+    <button onclick="fb({{c.id}},'move_up',this)">该更靠前</button>
+  </div>
+</div>
+{% endfor %}
+
+{% if sec %}<h4>二级条目</h4>
+{% for c in sec %}<details class="sec"><summary>{{c.title}} <span class="tag">· {{c.domain_name}} · {{c.sname}}</span></summary>
+  <div><b>结论:</b>{{c.conclusion}}</div><div class="why"><b>为什么值得看:</b>{{c.why}}</div><div class="imp"><b>对我的含义:</b>{{c.implication}}</div>
+  <div class="meta">约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  <div class="fb"><button onclick="fb({{c.id}},'worth',this)">值得</button><button onclick="fb({{c.id}},'not_needed',this)">没必要</button><button onclick="fb({{c.id}},'move_up',this)">该更靠前</button></div>
+</details>{% endfor %}{% endif %}
+{% if generated %}<div class="end">今天到此结束 · 本窗口内容已读完</div>{% endif %}
+{% endif %}
+
+<div id="postread">看完觉得: <button onclick="pr('post_read_worth')">值得</button><button onclick="pr('post_read_not')">不值得</button><button onclick="hidePr()">跳过</button></div>
+<script>
+function fb(id,kind,el,reason){const f=new FormData();f.append('item_id',id);f.append('kind',kind);if(reason)f.append('reason',reason);
+ fetch('/feedback',{method:'POST',body:f}).then(()=>{if(el&&el.classList)el.classList.add('done')});}
+function pend(id){localStorage.setItem('pending',id)}
+function showPr(){if(localStorage.getItem('pending'))document.getElementById('postread').style.display='block'}
+function hidePr(){localStorage.removeItem('pending');document.getElementById('postread').style.display='none'}
+function pr(k){fb(localStorage.getItem('pending'),k);hidePr()}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showPr()});showPr();
+</script></body></html>

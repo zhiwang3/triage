@@ -1,0 +1,13 @@
+feedparser
+httpx
+trafilatura
+beautifulsoup4
+fastapi
+uvicorn
+jinja2
+pyyaml
+google-genai
+python-multipart
+pydantic
+pytest
+lxml_html_clean

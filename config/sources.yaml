@@ -1,0 +1,51 @@
+sources:
+  - id: anthropic_research
+    name: Anthropic Research
+    status: enabled
+    primary_domain: 5
+    is_primary: true
+    channel: {type: html_list, url: "https://www.anthropic.com/research", link_pattern: "^/research/[a-z0-9-]+$", base: "https://www.anthropic.com"}
+    fallback: {type: rss, url: "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml"}
+    sample: samples/anthropic_research.xml
+  - id: farnam_street
+    name: Farnam Street
+    status: enabled
+    primary_domain: 8
+    is_primary: false
+    channel: {type: rss, url: "https://fs.blog/feed/"}
+    sample: samples/farnam_street.xml
+  - id: stratechery
+    name: Stratechery
+    status: enabled
+    primary_domain: 2
+    is_primary: false
+    channel: {type: rss, url: "https://stratechery.com/feed/"}
+    sample: samples/stratechery.xml
+  - id: the_memo
+    name: The Memo (Oaktree)
+    status: enabled
+    primary_domain: 3
+    is_primary: true
+    channel: {type: html_list, url: "https://www.oaktreecapital.com/insights/memos", link_pattern: "^/insights/memo/[a-z0-9-]+$", base: "https://www.oaktreecapital.com"}
+    sample: samples/the_memo.xml
+  - id: dan_koe
+    name: Dan Koe
+    status: enabled
+    primary_domain: 5
+    is_primary: false
+    channel: {type: rss, url: "https://letters.thedankoe.com/feed"}
+    sample: samples/dan_koe.xml
+  - id: import_ai
+    name: Import AI
+    status: enabled
+    primary_domain: 5
+    is_primary: false
+    channel: {type: rss, url: "https://importai.substack.com/feed"}
+    sample: samples/import_ai.xml
+  - id: project_syndicate
+    name: Project Syndicate
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    channel: {type: rss, url: "https://www.project-syndicate.org/rss"}
+    sample: samples/project_syndicate.xml
