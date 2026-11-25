@@ -33,6 +33,16 @@ SRC = {
         ("Decision frameworks for long-term thinkers", "Show notes: conversation on mental models, base rates, and decision checklists.")]),
     "sharp_tech_pod": ("Sharp Tech", [
         ("Accelerator supply chain and semiconductor export policy", "Show notes: discussion on chip export policy, tariff rates, and platform shifts.")]),
+    "wen_junyan_yt": ("温竣岩Official", [
+        ("宏观利率周期与美股估值框架拆解", "视频简介：从利率周期与现金流贴现角度分析当前大类资产配置逻辑。")]),
+    "farnam_street_yt": ("Farnam Street YouTube", [
+        ("How to avoid availability bias in complex decisions", "Video summary: practical mental models for decision hygiene.")]),
+    "stratechery_yt": ("Stratechery YouTube", [
+        ("Platform aggregation and AI distribution", "Video summary: how AI agents change consumer and enterprise aggregation.")]),
+    "howard_marks_oaktree_yt": ("Oaktree YouTube", [
+        ("Howard Marks on credit cycles and risk control", "Video summary: revisiting risk management during late-cycle rallies.")]),
+    "gartner_yt": ("Gartner YouTube", [
+        ("Enterprise AI adoption roadmap 2026", "Video summary: key strategic technology trends for enterprise CIOs.")]),
     "rest_wuliaozhai": ("无聊斋", [
         ("单口喜剧演员的日常吐槽", "轻松聊天节目，分享生活趣事。"),
         ("巡演路上的奇遇记", "巡演途中遇到的有趣故事。")]),
