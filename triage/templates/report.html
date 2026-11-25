@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>信息源价值评估 · 信息分诊</title>
+<style>
+body{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;max-width:960px;margin:24px auto;padding:0 16px;color:#222;background:#fafaf7}
+nav a{margin-right:14px;color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border-bottom:2px solid #333}
+table{width:100%;border-collapse:collapse;background:#fff;margin-top:12px;font-size:14px}
+th,td{border:1px solid #e3e3dc;padding:8px 10px;text-align:left}th{background:#f3f3ec}
+.tag{font-size:12px;color:#666}
+</style></head><body>
+<h2>信息源价值评估 · {{today}}</h2>
+<nav>{% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
+<a href="/rest">休息区</a>
+<a href="/report" class="on">来源评估</a>
+<a href="/reminders.ics">日历提醒</a></nav>
+
+<p class="tag">只提供数据，是否信任系统的判断由你决定。有反馈条目少于 {{min_sample}} 条的来源不下结论。</p>
+<table><thead><tr><th>来源</th><th>类型</th><th>条目</th><th>价值(高/中/低)</th><th>入选头条比例</th><th>反馈(值得/没必要)</th><th>一致率</th><th>结论</th></tr></thead>
+<tbody>{% for r in rows %}
+<tr><td>{{r.name}}</td><td>{{r.kind}}</td><td>{{r.items}}</td>
+<td>{{r.levels.get('high',0)}}/{{r.levels.get('mid',0)}}/{{r.levels.get('low',0)}}</td>
+<td>{{'—' if r.headline_ratio is none else '%.0f%%'|format(r.headline_ratio*100)}}</td>
+<td>{{r.fb_pos}}/{{r.fb_neg}}</td>
+<td>{% if r.fb_n >= min_sample %}{{'%.0f%%'|format(r.agree/r.fb_n*100)}}{% elif r.fb_n %}{{r.agree}}/{{r.fb_n}}{% else %}—{% endif %}</td>
+<td>{% if r.fb_n >= min_sample %}可参考{% else %}样本不足(&lt;{{min_sample}}),不下结论{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+</body></html>

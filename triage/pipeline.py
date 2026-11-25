@@ -1,11 +1,76 @@
 import json
 import time
 
-from . import extractor, fetcher, scorer
+from . import extractor, fetcher, merge, scorer
 from .config import load_sources, load_weights
 
 
-def run_window(store, annotator, window, use_samples=False, force=False, today=None, sources=None, w=None):
+def _make_sim(annotator):
+    if not getattr(annotator, "offline", True) and hasattr(annotator, "client"):
+        return merge.GeminiEmbedSim(annotator.client)
+    return merge.LexicalSim()
+
+
+def annotate_one(store, annotator, r, text, w):
+    a = annotator.annotate(r["sname"], r["title"], text, r["pd"])
+    sc, lvl = scorer.score(a, bool(r["ip"]), w)
+    bad = extractor.verify_numbers(a.conclusion, text)
+    store.x("INSERT OR REPLACE INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (r["id"], a.domain, int(a.is_action), int(a.is_fact), a.half_life, sc, lvl,
+             a.conclusion, a.why, a.implication,
+             json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
+             int(a.structural), int(a.emotional), int(annotator.offline)))
+    store.x("UPDATE item SET annotated=1 WHERE id=?", (r["id"],))
+    return a
+
+
+def _apply_multi_source_bonus(store, ids, w):
+    """若某事件独立来源 >= 2, 给事件内未加过分的条目加上多来源加分并重算等级。"""
+    bonus = w.get("multi_source_bonus", 1.5)
+    if not ids or not bonus:
+        return
+    evs = {r["event_id"] for r in store.q(
+        f"SELECT DISTINCT COALESCE(event_id, id) event_id FROM item WHERE id IN ({','.join('?'*len(ids))})", tuple(ids))}
+    for ev in evs:
+        n, _ = merge.event_stats(store, ev)
+        if n >= 2:
+            for r in store.q(
+                """SELECT c.item_id, c.value_score, c.domain, c.structural, c.emotional, s.is_primary
+                   FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
+                   WHERE COALESCE(i.event_id, i.id)=?""", (ev,)):
+                # 重新计算基础分 + 多来源加分,避免重复累加
+                base = (w["domain_weight"].get(r["domain"], 1.0)
+                        + w["focus_bonus"].get(r["domain"], 0.0)
+                        + (w["primary_bonus"] if r["is_primary"] else 0)
+                        + (w["structural_bonus"] if r["structural"] else 0)
+                        - (w["emotional_penalty"] if r["emotional"] else 0))
+                new_sc = round(base + bonus, 2)
+                new_lvl = "high" if new_sc >= w["level"]["high"] else "mid" if new_sc >= w["level"]["mid"] else "low"
+                store.x("UPDATE card SET value_score=?, value_level=? WHERE item_id=?", (new_sc, new_lvl, r["item_id"]))
+
+
+def _dedup_by_event(store, cands):
+    """同一 event_id 只保留分最高的代表条目参与窗口排序,其余标记为 merged 避免重复占坑。"""
+    by_ev = {}
+    for c in cands:
+        ev = c["event_id"] or c["id"]
+        by_ev.setdefault(ev, []).append(c)
+    reps, merged_ids = [], []
+    for ev, group in by_ev.items():
+        # 若该事件在同日/近期已被展示过,则新来的同事件条目直接合并进已有卡片,不新占坑
+        already = store.q(
+            "SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE COALESCE(i.event_id,i.id)=? AND p.tier IN ('headline','secondary') LIMIT 1",
+            (ev,))
+        group.sort(key=lambda x: (not x["meta_only"], x["value_score"], x["published_at"] or ""), reverse=True)
+        if already:
+            merged_ids.extend(x["id"] for x in group)
+        else:
+            reps.append(group[0])
+            merged_ids.extend(x["id"] for x in group[1:])
+    return reps, merged_ids
+
+
+def run_window(store, annotator, window, use_samples=False, force=False, today=None, sources=None, w=None, sim=None):
     w = w or load_weights()
     sources = sources if sources is not None else load_sources()
     today = today or time.strftime("%Y-%m-%d")
@@ -17,6 +82,10 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     for s in sources:
         if s["status"] != "enabled":
             continue
+        ch_type = s["channel"]["type"]
+        kind = s.get("kind", "video" if ch_type == "youtube_rss" else "podcast" if ch_type == "podcast_rss" else "text")
+        meta_only = ch_type in ("youtube_rss", "podcast_rss")
+        is_rest = bool(s.get("rest", False))
         try:
             items = fetcher.fetch_source(s, w, use_samples)
             n = 0
@@ -24,7 +93,8 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                 text, h, mins = fetcher.item_fields(it)
                 if store.hash_exists(h):
                     continue
-                iid = store.add_item(s["id"], it["url"], it["title"], it["published_at"], text, h, mins)
+                iid = store.add_item(s["id"], it["url"], it["title"], it["published_at"], text, h, mins,
+                                     kind=kind, meta_only=meta_only, is_rest=is_rest)
                 if iid:
                     texts[iid] = text
                     n += 1
@@ -34,16 +104,20 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
             store.log_fetch(s["id"], False, str(e)[:300], 0, today)
             report["failed"].append((s["id"], str(e)))
 
-    # 标注尚未标注的条目
-    pending = store.q("SELECT i.*, s.name sname, s.primary_domain pd, s.is_primary ip FROM item i JOIN source s ON s.id=i.source_id WHERE i.annotated=0 ORDER BY i.published_at DESC")
+    # 标注尚未标注的非休息区条目
+    pending = store.q(
+        "SELECT i.*, s.name sname, s.primary_domain pd, s.is_primary ip "
+        "FROM item i JOIN source s ON s.id=i.source_id "
+        "WHERE i.annotated=0 AND i.is_rest=0 ORDER BY i.published_at DESC")
     cap = w.get("max_annotate_per_run", 12)
     report["deferred"] = max(0, len(pending) - cap)  # 超出本次上限,留待下次运行
-    streak = 0
+    streak, newly_annotated = 0, []
     for n, r in enumerate(pending[:cap], 1):
         text = texts.get(r["id"]) or r["summary_text"] or ""
         print(f"  标注 {n}/{min(cap, len(pending))}: {r['title'][:40]}", flush=True)
         try:
-            a = annotator.annotate(r["sname"], r["title"], text, r["pd"])
+            annotate_one(store, annotator, r, text, w)
+            newly_annotated.append(r["id"])
             streak = 0
         except Exception as e:
             report["annotate_failed"] += 1
@@ -53,30 +127,69 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                 report["aborted"] = "连续 3 次标注失败,已提前停止;稍后重跑即可继续"
                 break
             continue
-        sc, lvl = scorer.score(a, bool(r["ip"]), w)
-        bad = extractor.verify_numbers(a.conclusion, text)
-        store.x("INSERT OR REPLACE INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (r["id"], a.domain, int(a.is_action), int(a.is_fact), a.half_life, sc, lvl,
-                 a.conclusion, a.why, a.implication,
-                 json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
-                 int(a.structural), int(a.emotional), int(annotator.offline)))
-        store.x("UPDATE item SET annotated=1 WHERE id=?", (r["id"],))
+
+    # 跨来源事件合并 + 独立多源加分
+    if newly_annotated:
+        merge.assign_events(store, newly_annotated, sim or _make_sim(annotator))
+        _apply_multi_source_bonus(store, newly_annotated, w)
 
     cands = [dict(r) for r in store.q(
-        "SELECT i.id, i.published_at, c.value_score, c.value_level, c.half_life FROM item i JOIN card c ON c.item_id=i.id WHERE i.assigned=0")]
+        "SELECT i.id, i.published_at, i.meta_only, i.event_id, c.value_score, c.value_level, c.half_life "
+        "FROM item i JOIN card c ON c.item_id=i.id WHERE i.assigned=0 AND i.is_rest=0")]
     if force:
         store.x("DELETE FROM placement WHERE run_date=? AND window=?", (today, window))
-    heads, sec, over = scorer.select(cands, window, w)
+    reps, merged_ids = _dedup_by_event(store, cands)
+    for mid in merged_ids:
+        store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (mid, today, window, "merged", 0))
+        store.x("UPDATE item SET assigned=1 WHERE id=?", (mid,))
+
+    heads, sec, over = scorer.select(reps, window, w)
     for tier, lst in (("headline", heads), ("secondary", sec), ("overflow", over)):
         for rank, c in enumerate(lst):
             store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (c["id"], today, window, tier, rank))
             store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
     # 低价值直接归档;晚间窗口结束后剩余未入选者也归档(不顺延)
-    for c in cands:
+    for c in reps:
         if c["value_level"] == "low" or window == "evening":
             if not store.q("SELECT 1 FROM placement WHERE item_id=?", (c["id"],)):
                 store.x("INSERT INTO placement VALUES(?,?,?,?,?)", (c["id"], today, "archive", "archive", 0))
                 store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
-    report.update(headlines=len(heads), secondary=len(sec), overflow=len(over))
+    report.update(headlines=len(heads), secondary=len(sec), overflow=len(over), merged=len(merged_ids))
     store.purge_old_logs()
     return report
+
+
+def submit_manual(store, annotator, url, title="", text="", window="morning", today=None, w=None, sim=None):
+    """手动转发入口:抓不到正文则返回需要用户粘贴正文的提示;否则走同一套分级并入当前窗口。"""
+    w = w or load_weights()
+    today = today or time.strftime("%Y-%m-%d")
+    url = (url or "").strip()
+    title = (title or "").strip()
+    text = (text or "").strip()
+    if not url:
+        return {"ok": False, "error": "请填写链接"}
+    if not text:
+        try:
+            art = fetcher.fetch_html_article(url)
+            title = title or art["title"]
+            text = art["text"]
+        except Exception:
+            text = ""
+    if len(text) < 40:
+        return {"ok": False, "need_text": True, "error": "无法自动获取正文（封闭平台或反爬限制），请粘贴正文后重新提交"}
+    title = title or url
+    store.x("INSERT OR IGNORE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest) VALUES(?,?,?,?,?,?,?,?)",
+            ("manual", "手动转发", "enabled", 5, 0, "research", "text", 0))
+    _, h, mins = fetcher.item_fields({"title": title, "text": text})
+    iid = store.add_item("manual", url, title, time.strftime("%Y-%m-%dT%H:%M:%S"), text, h, mins, kind="text", meta_only=False, is_rest=False)
+    if not iid:
+        return {"ok": False, "error": "该链接已在库中，无需重复提交"}
+    row = store.q("SELECT i.*, s.name sname, s.primary_domain pd, s.is_primary ip FROM item i JOIN source s ON s.id=i.source_id WHERE i.id=?", (iid,))[0]
+    annotate_one(store, annotator, row, text, w)
+    merge.assign_events(store, [iid], sim or _make_sim(annotator))
+    _apply_multi_source_bonus(store, [iid], w)
+    c = store.q("SELECT c.value_level FROM card c WHERE c.item_id=?", (iid,))[0]
+    tier = "headline" if c["value_level"] == "high" else ("secondary" if c["value_level"] == "mid" else "archive")
+    store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (iid, today, window if tier != "archive" else "archive", tier, 0))
+    store.x("UPDATE item SET assigned=1 WHERE id=?", (iid,))
+    return {"ok": True, "item_id": iid, "tier": tier, "value_level": c["value_level"]}

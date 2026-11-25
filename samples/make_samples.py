@@ -20,6 +20,22 @@ SRC = {
         ("Weekly roundup of small papers", "Several papers on training efficiency, each reporting modest gains of 2% on standard tests across 10 datasets.")]),
     "project_syndicate": ("Project Syndicate", [
         ("Sanctions and the structure of trade", "New sanctions policy alters trade routes. Officials said tariff measures of 15% would apply from next month, reshaping global supply chains.")]),
+    # 第二阶段样例：YouTube / 播客 / 休息区
+    "bloomberg_yt": ("Bloomberg Television", [
+        ("Semiconductor export policy and tariff supply chain shift", "Video summary: export policy changes the supply chain for accelerators and semiconductors with 25% tariff rates.")]),
+    "ray_dalio_yt": ("Principles by Ray Dalio", [
+        ("Understanding debt cycles and changing world order", "A brief overview of long-term debt cycles and geopolitical transitions.")]),
+    "dan_koe_yt": ("Dan Koe YouTube", [
+        ("How to build a focused one-person workflow", "Brief description of daily writing habits and focus routines.")]),
+    "anthropic_yt": ("Anthropic YouTube", [
+        ("Interpretability tooling release walkthrough", "Short video description covering the new version of interpretability tooling release.")]),
+    "knowledge_project_pod": ("The Knowledge Project", [
+        ("Decision frameworks for long-term thinkers", "Show notes: conversation on mental models, base rates, and decision checklists.")]),
+    "sharp_tech_pod": ("Sharp Tech", [
+        ("Accelerator supply chain and semiconductor export policy", "Show notes: discussion on chip export policy, tariff rates, and platform shifts.")]),
+    "rest_wuliaozhai": ("无聊斋", [
+        ("单口喜剧演员的日常吐槽", "轻松聊天节目，分享生活趣事。"),
+        ("巡演路上的奇遇记", "巡演途中遇到的有趣故事。")]),
 }
 for sid, (name, entries) in SRC.items():
     items = "".join(

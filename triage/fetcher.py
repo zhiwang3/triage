@@ -1,9 +1,7 @@
-"""采集:仅官方公开渠道(RSS / 官网列表页),不模拟登录、不绕过付费墙。"""
+"""采集:仅官方公开渠道(RSS / 官网列表页 / YouTube RSS / 播客 RSS),不模拟登录、不绕过付费墙。"""
 import hashlib
 import re
-import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import urljoin
 
 import feedparser
@@ -61,8 +59,9 @@ def parse_feed_bytes(data, limit, max_age_days, now=None, fetch_page=True):
         body = ""
         if e.get("content"):
             body = _clean(e.content[0].value)
-        if len(body) < len(_clean(e.get("summary", ""))):
-            body = _clean(e.get("summary", ""))
+        summary = _clean(e.get("summary", "")) or _clean(e.get("media_description", ""))
+        if len(body) < len(summary):
+            body = summary
         link = e.get("link", "")
         if fetch_page and len(body) < 600 and link:
             body = _page_text(link) or body
@@ -103,13 +102,15 @@ def fetch_html_article(url):
 def fetch_source(src, w, use_samples=False):
     """返回条目列表;任何失败抛异常,由调用方记录(失败必须可见)。"""
     limit, age = w["per_source_limit"], w["max_age_days"]
+    ch = src["channel"]
+    ch_type = ch["type"]
+    meta_only = ch_type in ("youtube_rss", "podcast_rss")
     if use_samples:
         data = (ROOT / src["sample"]).read_bytes()
         return parse_feed_bytes(data, limit, None, fetch_page=False)
-    ch = src["channel"]
     try:
-        if ch["type"] == "rss":
-            return parse_feed_bytes(_http(ch["url"]).content, limit, age)
+        if ch_type in ("rss", "youtube_rss", "podcast_rss"):
+            return parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only)
         links = parse_html_list(_http(ch["url"]).text, ch, limit)
         if not links:
             raise ValueError("列表页未解析到文章链接(页面可能改版)")
@@ -125,7 +126,7 @@ def fetch_source(src, w, use_samples=False):
     except Exception:
         if src.get("fallback"):
             fb = src["fallback"]
-            return parse_feed_bytes(_http(fb["url"]).content, limit, age)
+            return parse_feed_bytes(_http(fb["url"]).content, limit, age, fetch_page=not meta_only)
         raise
 
 

@@ -1,5 +1,5 @@
 import argparse
-import sys
+import os
 import time
 
 from .config import DATA_DIR
@@ -16,6 +16,7 @@ def main():
     r.add_argument("--force", action="store_true")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8765)
+    sub.add_parser("report", help="生成信息源价值评估报告(Markdown)")
     sub.add_parser("clear-personal", help="一键清除阅读日志与反馈")
     sub.add_parser("export", help="导出反馈与使用日志为 JSON")
     a = p.parse_args()
@@ -23,7 +24,7 @@ def main():
 
     if a.cmd == "run":
         from .pipeline import run_window
-        if a.offline or a.samples and not __import__("os").environ.get("GEMINI_API_KEY"):
+        if a.offline or a.samples and not os.environ.get("GEMINI_API_KEY"):
             from .llm import OfflineAnnotator
             ann = OfflineAnnotator()
         else:
@@ -34,6 +35,13 @@ def main():
         import uvicorn
         from .web import create_app
         uvicorn.run(create_app(store), host="127.0.0.1", port=a.port)
+    elif a.cmd == "report":
+        from . import report as report_mod
+        md = report_mod.render(report_mod.build(store))
+        out = DATA_DIR / f"source_report_{time.strftime('%Y%m%d')}.md"
+        out.write_text(md, encoding="utf-8")
+        print(md)
+        print(f"已保存至: {out}")
     elif a.cmd == "clear-personal":
         store.clear_personal(); print("已清除")
     elif a.cmd == "export":

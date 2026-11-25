@@ -10,12 +10,29 @@ nav a{margin-right:14px;color:#555;text-decoration:none}nav a.on{font-weight:600
 .warn{background:#fff4e0;border:1px solid #f0d49a;border-radius:6px;padding:8px 12px;margin:10px 0;font-size:13px}
 .banner{background:#eef;padding:6px 12px;border-radius:6px;font-size:13px}
 details.sec{border-bottom:1px solid #e3e3dc;padding:6px 0}details.sec summary{cursor:pointer}
+details.manual{margin:10px 0;background:#fff;border:1px solid #e3e3dc;border-radius:6px;padding:8px 12px;font-size:13px}
+details.manual input,details.manual textarea{width:100%;box-sizing:border-box;margin:4px 0;padding:6px;border:1px solid #ccc;border-radius:4px}
 .end{text-align:center;color:#777;margin:32px 0}.num{font-size:12px;color:#555;border-left:3px solid #ddd;padding-left:8px;margin:3px 0}
+.srcs{font-size:12px;margin-top:6px;color:#555}
 #postread{position:fixed;right:16px;bottom:16px;background:#fff;border:1px solid #bbb;border-radius:8px;padding:12px;display:none;box-shadow:0 2px 8px #0002}
 </style></head><body>
 <h2>个人信息分诊</h2>
 <nav>{% for k,v in windows.items() %}<a href="/?window={{k}}&date={{date}}" class="{{'on' if k==window}}">{{v.label}} {{v.time}}</a>{% endfor %}
+<a href="/rest">休息区</a>
+<a href="/report">来源评估</a>
 <a href="/reminders.ics">日历提醒</a></nav>
+
+<details class="manual"><summary>手动转发入口（封闭平台或单篇链接）</summary>
+  <form id="mform" onsubmit="return subManual(event)">
+    <input name="url" placeholder="粘贴文章或帖子链接（必填）" required>
+    <input name="title" placeholder="标题（选填，留空则自动获取）">
+    <textarea name="text" rows="3" placeholder="正文（选填；小红书/公众号等封闭平台抓不到时粘贴此处）"></textarea>
+    <input type="hidden" name="window" value="{{window or 'morning'}}">
+    <input type="hidden" name="date" value="{{date or ''}}">
+    <button type="submit">提交分诊</button> <span id="mmsg" class="tag"></span>
+  </form>
+</details>
+
 {% if not window %}
 <p>今天的第一个窗口(早 {{windows.morning.time}})还没到。</p>
 {% else %}
@@ -27,13 +44,17 @@ details.sec{border-bottom:1px solid #e3e3dc;padding:6px 0}details.sec summary{cu
 
 {% for c in heads %}
 <div class="card" data-id="{{c.id}}">
-  <div class="tag">【{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · {{'行动' if c.is_action else '背景'}} · 半衰期{{c.hl_name}}】</div>
+  <div class="tag">【{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · {{'行动' if c.is_action else '背景'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}】{% if c.meta_only %} <span>仅基于标题与简介</span>{% endif %}</div>
   <h3 style="margin:4px 0">{{c.title}}</h3>
   <div><b>结论:</b>{{c.conclusion}}{% if c.number_warning %} <span class="tag">⚠ 含未能在原文核实的数字,请以原文为准</span>{% endif %}</div>
   <div class="why"><b>为什么值得看:</b>{{c.why}}</div>
   <div class="imp"><b>对我的含义:</b>{{c.implication}}</div>
   {% for n in c.numbers %}<div class="num">原文:{{n}}</div>{% endfor %}
-  <div class="meta">{{c.sname}}{{' · 一手来源' if c.is_primary}} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  <div class="meta">{{c.n_sources}} 个来源（其中 {{c.n_research}} 个研究型）· {{c.sname}}{{' · 一手来源' if c.is_primary}} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  {% if c.event_items %}
+  <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
+    <ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}})">原文</a></li>{% endfor %}</ul>
+  </details>{% endif %}
   <div class="fb" style="margin-top:8px">
     <button onclick="fb({{c.id}},'worth',this)">值得</button>
     <select onchange="if(this.value)fb({{c.id}},'not_needed',this,this.value)"><option value="">没必要 ▾</option><option>重复</option><option>与我无关</option><option>太浅</option><option>情绪化</option><option>时机不对</option></select>
@@ -43,9 +64,13 @@ details.sec{border-bottom:1px solid #e3e3dc;padding:6px 0}details.sec summary{cu
 {% endfor %}
 
 {% if sec %}<h4>二级条目</h4>
-{% for c in sec %}<details class="sec"><summary>{{c.title}} <span class="tag">· {{c.domain_name}} · {{c.sname}}</span></summary>
+{% for c in sec %}<details class="sec"><summary>{{c.title}} <span class="tag">· {{c.domain_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.meta_only %}（仅基于标题与简介）{% endif %} · {{c.sname}}{% if c.n_sources>1 %} 等 {{c.n_sources}} 个来源{% endif %}</span></summary>
   <div><b>结论:</b>{{c.conclusion}}</div><div class="why"><b>为什么值得看:</b>{{c.why}}</div><div class="imp"><b>对我的含义:</b>{{c.implication}}</div>
-  <div class="meta">约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  <div class="meta">{{c.n_sources}} 个来源（其中 {{c.n_research}} 个研究型）· 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}})">阅读原文</a></div>
+  {% if c.event_items %}
+  <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
+    <ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}})">原文</a></li>{% endfor %}</ul>
+  </details>{% endif %}
   <div class="fb"><button onclick="fb({{c.id}},'worth',this)">值得</button><button onclick="fb({{c.id}},'not_needed',this)">没必要</button><button onclick="fb({{c.id}},'move_up',this)">该更靠前</button></div>
 </details>{% endfor %}{% endif %}
 {% if generated %}<div class="end">今天到此结束 · 本窗口内容已读完</div>{% endif %}
@@ -59,5 +84,8 @@ function pend(id){localStorage.setItem('pending',id)}
 function showPr(){if(localStorage.getItem('pending'))document.getElementById('postread').style.display='block'}
 function hidePr(){localStorage.removeItem('pending');document.getElementById('postread').style.display='none'}
 function pr(k){fb(localStorage.getItem('pending'),k);hidePr()}
+async function subManual(ev){ev.preventDefault();const m=document.getElementById('mmsg');m.textContent='处理中...';
+ const r=await fetch('/submit',{method:'POST',body:new FormData(ev.target)});const d=await r.json();
+ if(d.ok){m.textContent='已入库（'+d.tier+'），正在刷新...';location.reload();}else{m.textContent=d.error||'提交失败';}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showPr()});showPr();
 </script></body></html>

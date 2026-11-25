@@ -1,9 +1,7 @@
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 
-from triage import extractor, fetcher, scorer
+from triage import extractor, merge, report as report_mod, scorer
 from triage.config import load_sources, load_weights
 from triage.db import Store
 from triage.llm import Annotation, OfflineAnnotator
@@ -49,23 +47,93 @@ def test_quota_overflow_not_carried(store):
     assert len(h) == 7 and len(s) == 10 and len(o) == 13
 
 
+def test_meta_only_never_in_headlines():
+    cands = [
+        {"id": 1, "published_at": "2026-11-23", "value_score": 9.0, "value_level": "high", "half_life": "medium", "meta_only": 1},
+        {"id": 2, "published_at": "2026-11-23", "value_score": 6.0, "value_level": "high", "half_life": "medium", "meta_only": 0},
+    ]
+    h, s, _ = scorer.select(cands, "morning", W)
+    assert [x["id"] for x in h] == [2]
+    assert [x["id"] for x in s] == [1]
+
+
 def test_pipeline_samples(store):
     ann = OfflineAnnotator()
-    r = run_window(store, ann, "morning", use_samples=True, today="2026-11-23")
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
+    r = run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)
     assert r["failed"] == [] and r["new"] == 9
-    assert r["headlines"] <= 7 and r["headlines"] > 0
-    # 同窗口不重复生成
-    assert run_window(store, ann, "morning", use_samples=True, today="2026-11-23")["skipped"]
-    # 去重:再跑午窗口不产生新条目
-    r2 = run_window(store, ann, "noon", use_samples=True, today="2026-11-23")
+    assert 0 < r["headlines"] <= 7
+    assert run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)["skipped"]
+    r2 = run_window(store, ann, "noon", use_samples=True, today="2026-11-23", sources=srcs)
     assert r2["new"] == 0
-    # 已展示条目不会在另一窗口重复出现
     ids = [x["item_id"] for x in store.q("SELECT item_id FROM placement")]
     assert len(ids) == len(set(ids))
 
 
-def test_failure_visible(store, monkeypatch):
-    srcs = load_sources()
+def test_phase2_merge_video_and_rest(store):
+    ann = OfflineAnnotator()
+    w2 = dict(W, max_annotate_per_run=30)
+    r = run_window(store, ann, "morning", use_samples=True, today="2026-11-25", w=w2)
+    assert r["failed"] == []
+    # stratechery / bloomberg_yt / sharp_tech_pod 报道同一半导体出口政策事件,应发生跨来源合并
+    assert r["merged"] >= 1
+    # 休息区条目不进入 placement(不参与分级)
+    rest_placed = store.q("SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE i.is_rest=1")
+    assert rest_placed == []
+    # 视频/播客 meta_only 不得进入头条
+    video_head = store.q("SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE p.tier='headline' AND i.meta_only=1")
+    assert video_head == []
+
+    c = TestClient(create_app(store, w2, annotator=ann))
+    html = c.get("/?window=morning&date=2026-11-25").text
+    assert "查看全部" in html
+    assert "仅基于标题与简介" in html
+
+    rest_html = c.get("/rest").text
+    assert "单口喜剧演员的日常吐槽" in rest_html
+    assert "今天休息区到此结束" in rest_html
+    assert "加载更多" not in rest_html
+
+
+def test_manual_submit(store, monkeypatch):
+    ann = OfflineAnnotator()
+    c = TestClient(create_app(store, W, annotator=ann))
+    # 模拟封闭平台抓取失败 -> 提示请粘贴正文
+    monkeypatch.setattr("triage.fetcher.fetch_html_article", lambda u: (_ for _ in ()).throw(RuntimeError("blocked")))
+    r_fail = c.post("/submit", data={"url": "https://xhs.example/post/1", "window": "morning", "date": "2026-11-25"})
+    assert r_fail.status_code == 400 and r_fail.json()["need_text"] is True
+    # 粘贴正文后正常走分级入库
+    r_ok = c.post("/submit", data={
+        "url": "https://xhs.example/post/1",
+        "title": "AI 编程工作流实操",
+        "text": "这是一篇关于 AI 编程工作流的实操文章，包含 3 个具体可执行的步骤，帮助开发者节省 40% 的调试时间。",
+        "window": "morning", "date": "2026-11-25",
+    })
+    assert r_ok.status_code == 200 and r_ok.json()["ok"] is True
+    assert "AI 编程工作流实操" in c.get("/?window=morning&date=2026-11-25").text
+
+
+def test_source_value_report(store):
+    store.sync_sources([{"id": "s1", "name": "Src1", "status": "enabled", "primary_domain": 5, "is_primary": True, "purpose": "research", "kind": "text", "rest": False}])
+    # 样本不足(<10)不下结论
+    iid = store.add_item("s1", "https://e.test/0", "t0", "2026-11-25", "body", "h0", 2)
+    store.x("INSERT INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (iid, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
+    store.add_feedback(iid, "worth")
+    md1 = report_mod.render(report_mod.build(store))
+    assert "样本不足(<10),不下结论" in md1
+    # 补齐到 10 条反馈 -> 计算一致率
+    for k in range(1, 10):
+        i2 = store.add_item("s1", f"https://e.test/{k}", f"t{k}", "2026-11-25", "body", f"h{k}", 2)
+        store.x("INSERT INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (i2, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
+        store.add_feedback(i2, "worth" if k < 8 else "not_needed")
+    md2 = report_mod.render(report_mod.build(store))
+    assert "80%" in md2 and "可参考" in md2
+    c = TestClient(create_app(store, W))
+    assert "信息源价值评估" in c.get("/report").text
+
+
+def test_failure_visible(store):
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
     srcs[0]["sample"] = "samples/does_not_exist.xml"
     r = run_window(store, OfflineAnnotator(), "morning", use_samples=True, today="2026-11-23", sources=srcs)
     assert len(r["failed"]) == 1
@@ -75,7 +143,8 @@ def test_failure_visible(store, monkeypatch):
 
 
 def test_web_feedback_and_no_infinite(store):
-    run_window(store, OfflineAnnotator(), "evening", use_samples=True, today="2026-11-23")
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
+    run_window(store, OfflineAnnotator(), "evening", use_samples=True, today="2026-11-23", sources=srcs)
     c = TestClient(create_app(store, W))
     html = c.get("/?window=evening&date=2026-11-23").text
     assert "今天到此结束" in html and "加载更多" not in html
@@ -99,9 +168,8 @@ def test_prompt_injection_text_is_data():
 
 
 def test_gemini_schema_accepted():
-    types = pytest.importorskip('google.genai.types')
+    types = pytest.importorskip("google.genai.types")
     from triage.llm import Annotation, SYSTEM
-    types.GenerateContentConfig(system_instruction=SYSTEM, response_mime_type='application/json', response_schema=Annotation)
+    types.GenerateContentConfig(system_instruction=SYSTEM, response_mime_type="application/json", response_schema=Annotation)
     with pytest.raises(Exception):
-        Annotation(domain=7, is_action=True, is_fact=True, half_life='short', conclusion='a', why='b', implication='c')
-
+        Annotation(domain=7, is_action=True, is_fact=True, half_life="short", conclusion="a", why="b", implication="c")
