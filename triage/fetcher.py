@@ -1,8 +1,9 @@
 """采集:仅官方公开渠道(RSS / 官网列表页 / YouTube RSS / 播客 RSS),不模拟登录、不绕过付费墙。"""
 import hashlib
 import re
+import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import feedparser
 import httpx
@@ -27,8 +28,23 @@ def _clean(html):
     return to_simplified(re.sub(r"\n{3,}", "\n\n", BeautifulSoup(html or "", "html.parser").get_text("\n")).strip())
 
 
-def _http(url, timeout=20):
-    r = httpx.get(url, headers=UA, timeout=timeout, follow_redirects=True)
+_LAST_REQ = {}
+
+
+def _http(url, timeout=20, min_interval=1.2):
+    """按域名限速 + 412/429 礼貌退避一次,绝不绕过反爬。"""
+    host = urlparse(url).netloc
+    gap = min_interval - (time.monotonic() - _LAST_REQ.get(host, 0.0))
+    if gap > 0:
+        time.sleep(gap)
+    for attempt in range(2):
+        _LAST_REQ[host] = time.monotonic()
+        r = httpx.get(url, headers=UA, timeout=timeout, follow_redirects=True)
+        if r.status_code in (412, 429) and attempt == 0:
+            time.sleep(3.0)
+            continue
+        r.raise_for_status()
+        return r
     r.raise_for_status()
     return r
 

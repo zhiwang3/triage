@@ -12,14 +12,19 @@ def _make_sim(annotator):
 
 
 def annotate_one(store, annotator, r, text, w):
+    from .llm import PROMPT_VERSION
     a = annotator.annotate(r["sname"], r["title"], text, r["pd"])
     sc, lvl = scorer.score(a, bool(r["ip"]), w)
     bad = extractor.verify_numbers(a.conclusion, text)
-    store.x("INSERT OR REPLACE INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (r["id"], a.domain, int(a.is_action), int(a.is_fact), a.half_life, sc, lvl,
-             a.conclusion, a.why, a.implication,
-             json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
-             int(a.structural), int(a.emotional), int(annotator.offline)))
+    store.x(
+        "INSERT OR REPLACE INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,"
+        "conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,model_name,prompt_version) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (r["id"], a.domain, int(a.is_action), int(a.is_fact), a.half_life, sc, lvl,
+         a.conclusion, a.why, a.implication,
+         json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
+         int(a.structural), int(a.emotional), int(annotator.offline),
+         getattr(annotator, "name", ""), PROMPT_VERSION))
     store.x("UPDATE item SET annotated=1 WHERE id=?", (r["id"],))
     return a
 

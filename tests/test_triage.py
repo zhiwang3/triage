@@ -117,14 +117,14 @@ def test_source_value_report(store):
     store.sync_sources([{"id": "s1", "name": "Src1", "status": "enabled", "primary_domain": 5, "is_primary": True, "purpose": "research", "kind": "text", "rest": False}])
     # 样本不足(<10)不下结论
     iid = store.add_item("s1", "https://e.test/0", "t0", "2026-11-25", "body", "h0", 2)
-    store.x("INSERT INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (iid, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (iid, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
     store.add_feedback(iid, "worth")
     md1 = report_mod.render(report_mod.build(store))
     assert "样本不足(<10),不下结论" in md1
     # 补齐到 10 条反馈 -> 计算一致率
     for k in range(1, 10):
         i2 = store.add_item("s1", f"https://e.test/{k}", f"t{k}", "2026-11-25", "body", f"h{k}", 2)
-        store.x("INSERT INTO card VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (i2, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
+        store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (i2, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
         store.add_feedback(i2, "worth" if k < 8 else "not_needed")
     md2 = report_mod.render(report_mod.build(store))
     assert "80%" in md2 and "可参考" in md2
@@ -175,13 +175,23 @@ def test_gemini_schema_accepted():
         Annotation(domain=7, is_action=True, is_fact=True, half_life="short", conclusion="a", why="b", implication="c")
 
 
-def test_pinned_creator_forces_headline():
+def test_pinned_creator_constraints(store):
+    # 置顶上限 3 个,且计入头条配额不额外撑大
+    w_small = dict(W, windows=dict(W["windows"], noon=dict(W["windows"]["noon"], headlines=3)))
     cands = [
-        {"id": 1, "published_at": "2026-11-25", "value_score": 2.0, "value_level": "low", "half_life": "short", "meta_only": 1, "pinned": 1},
-        {"id": 2, "published_at": "2026-11-25", "value_score": 6.0, "value_level": "high", "half_life": "medium", "meta_only": 0, "pinned": 0},
-    ]
-    h, _, _ = scorer.select(cands, "morning", W)
-    assert [x["id"] for x in h] == [1, 2]
+        {"id": i, "published_at": "2026-11-25", "value_score": 2.0, "value_level": "low", "half_life": "short", "meta_only": 1, "pinned": 1}
+        for i in range(1, 5)
+    ] + [{"id": 9, "published_at": "2026-11-25", "value_score": 8.0, "value_level": "high", "half_life": "short", "meta_only": 0, "pinned": 0}]
+    h, s, _ = scorer.select(cands, "noon", w_small)
+    assert len(h) == 3 and [x["id"] for x in h] == [1, 2, 3]
+    # 置顶来源不计入 report.py 的一致率统计
+    store.sync_sources([{"id": "p1", "name": "PinnedSrc", "status": "enabled", "primary_domain": 5, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": True}])
+    iid = store.add_item("p1", "https://e.test/p1", "pt", "2026-11-25", "body", "hp1", 2)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 5, 1, 1, "short", 6.0, "high", "c", "w", "i", "[]", 0, 0, 0, 1))
+    store.add_feedback(iid, "worth")
+    md = report_mod.render(report_mod.build(store))
+    assert "置顶来源(不计入一致率)" in md
 
 
 def test_feedback_undo_and_archive_transparency(store):
@@ -189,13 +199,14 @@ def test_feedback_undo_and_archive_transparency(store):
     srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
     run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs)
     c = TestClient(create_app(store, W, annotator=ann))
-    # 归档/淘汰透明页能看到未展示条目及分数拆解
-    arch = c.get("/archive?status=dropped").text
-    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch
+    # 归档/淘汰透明页能看到未展示条目、分数拆解及模型/Prompt 版本,且支持按日期筛选
+    arch = c.get("/archive?status=dropped&date=2026-11-25").text
+    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v2.5" in arch
+    assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
     # 今日全部视图
     all_html = c.get("/?window=all&date=2026-11-25").text
     assert "今日全部" in all_html and "评分透明" in all_html
-    # 反馈锁定 + 撤销
+    # 反馈锁定 + 软撤销(数据库保留历史行且 revoked=1)
     iid = store.q("SELECT item_id FROM placement WHERE tier='headline' LIMIT 1")[0]["item_id"]
     r_fb = c.post("/feedback", data={"item_id": iid, "kind": "worth"})
     assert r_fb.json()["ok"] and r_fb.json()["label"] == "值得"
@@ -203,6 +214,7 @@ def test_feedback_undo_and_archive_transparency(store):
     r_undo = c.delete(f"/feedback/{iid}")
     assert r_undo.json()["removed"] == 1
     assert 'data-recorded=""' in c.get("/?window=morning&date=2026-11-25").text
+    assert store.q("SELECT revoked FROM feedback WHERE item_id=?", (iid,))[0]["revoked"] == 1
 
 
 def test_traditional_to_simplified():

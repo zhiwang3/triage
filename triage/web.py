@@ -136,7 +136,7 @@ def create_app(store=None, weights=None, annotator=None):
         return TPL.TemplateResponse(request, "index.html", ctx)
 
     @app.get("/archive", response_class=HTMLResponse)
-    def archive(request: Request, status: str = "dropped", q: str = ""):
+    def archive(request: Request, status: str = "dropped", q: str = "", date: str = ""):
         """历史与淘汰透明页:让用户随时核查被淘汰/折叠的条目及具体打分拆解,建立对 AI 判断的信任。"""
         where = ["i.is_rest=0"]
         args = []
@@ -144,6 +144,9 @@ def create_app(store=None, weights=None, annotator=None):
             where.append("(p.tier IN ('archive','overflow','merged') OR p.tier IS NULL)")
         elif status == "shown":
             where.append("p.tier IN ('headline','secondary')")
+        if date.strip():
+            where.append("(p.run_date=? OR substr(i.fetched_at,1,10)=?)")
+            args.extend([date.strip(), date.strip()])
         if q.strip():
             like = f"%{q.strip()}%"
             where.append("(i.title LIKE ? OR COALESCE(c.conclusion,'') LIKE ? OR s.name LIKE ?)")
@@ -157,7 +160,7 @@ def create_app(store=None, weights=None, annotator=None):
                 ORDER BY i.id DESC LIMIT 120""", tuple(args))
         items = enrich(rows)
         return TPL.TemplateResponse(request, "archive.html", {
-            "windows": w["windows"], "items": items, "status": status, "q": q.strip(),
+            "windows": w["windows"], "items": items, "status": status, "q": q.strip(), "date": date.strip(),
             "today": time.strftime("%Y-%m-%d"),
         })
 

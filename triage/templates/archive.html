@@ -28,12 +28,13 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
 <p class="tag">所有历史文章与被淘汰条目均永久保留在此，公开每条的打分拆解与去向，方便你抽查“有没有误杀”。</p>
 
 <form class="bar" method="get" action="/archive">
-  <a href="/archive?status=dropped&q={{q}}" class="{{'on' if status=='dropped'}}">被淘汰/折叠/未展示</a>
-  <a href="/archive?status=shown&q={{q}}" class="{{'on' if status=='shown'}}">已展示（头条/二级）</a>
-  <a href="/archive?status=all&q={{q}}" class="{{'on' if status=='all'}}">全部历史</a>
+  <a href="/archive?status=dropped&q={{q}}&date={{date}}" class="{{'on' if status=='dropped'}}">被淘汰/折叠/未展示</a>
+  <a href="/archive?status=shown&q={{q}}&date={{date}}" class="{{'on' if status=='shown'}}">已展示（头条/二级）</a>
+  <a href="/archive?status=all&q={{q}}&date={{date}}" class="{{'on' if status=='all'}}">全部历史</a>
   <input type="hidden" name="status" value="{{status}}">
+  <input type="date" name="date" value="{{date}}" style="width:140px">
   <input name="q" value="{{q}}" placeholder="搜索标题 / 结论 / 来源...">
-  <button type="submit">搜索</button>
+  <button type="submit">筛选</button>
 </form>
 
 {% if not items %}<p class="tag">当前筛选下暂无条目。</p>{% endif %}
@@ -43,7 +44,7 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
   <div style="font-weight:600;margin:4px 0"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
   {% if c.conclusion %}<div>{{c.conclusion}}</div>{% endif %}
   {% if c.why %}<div class="tag">为何值得看：{{c.why}}</div>{% endif %}
-  {% if c.score_parts %}<div class="score">总分 {{c.value_score}}（{{c.value_level}}）= {{c.score_parts}}</div>{% endif %}
+  {% if c.score_parts %}<div class="score">总分 {{c.value_score}}（{{c.value_level}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}"></div>
 </div>
 {% endfor %}

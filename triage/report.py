@@ -16,8 +16,10 @@ def build(store):
                WHERE i.source_id=?""", (s["id"],))
         cards = [r for r in items if r["value_level"]]
         fb = {}
-        for r in store.q("SELECT f.item_id, f.kind FROM feedback f JOIN item i ON i.id=f.item_id WHERE i.source_id=? ORDER BY f.id", (s["id"],)):
-            fb.setdefault(r["item_id"], []).append(r["kind"])  # 同一条取最后一次反馈
+        for r in store.q(
+            "SELECT f.item_id, f.kind FROM feedback f JOIN item i ON i.id=f.item_id "
+            "WHERE i.source_id=? AND COALESCE(f.revoked,0)=0 ORDER BY f.id", (s["id"],)):
+            fb.setdefault(r["item_id"], []).append(r["kind"])  # 同一条取最后一次有效反馈
         verdict = {}
         for iid, kinds in fb.items():
             last = [k for k in kinds if k in POS | NEG]
@@ -25,15 +27,18 @@ def build(store):
                 verdict[iid] = last[-1] in POS
         level = {r["id"]: r["value_level"] for r in cards}
         agree = total = 0
-        for iid, positive in verdict.items():
-            lv = level.get(iid)
-            if lv is None:
-                continue
-            total += 1
-            agree += int((lv == "high") == positive)  # 系统判高 ↔ 你认为值得;系统判中/低 ↔ 你认为没必要
+        pinned = bool(s["pinned"]) if "pinned" in s.keys() else False
+        if not pinned:  # 置顶来源不计入 AI 值得率/一致率,避免污染评估
+            for iid, positive in verdict.items():
+                lv = level.get(iid)
+                if lv is None:
+                    continue
+                total += 1
+                agree += int((lv == "high") == positive)
         heads = sum(1 for r in cards if r["tier"] == "headline")
         rows.append({
-            "name": s["name"], "kind": s["kind"], "status": s["status"], "items": len(items), "cards": len(cards),
+            "name": s["name"], "kind": s["kind"], "status": s["status"], "pinned": pinned,
+            "items": len(items), "cards": len(cards),
             "levels": dict(Counter(r["value_level"] for r in cards)),
             "half_life": dict(Counter(r["half_life"] for r in cards)),
             "domains": dict(Counter(r["domain"] for r in cards)),
@@ -53,7 +58,9 @@ def render(rows):
     for r in rows:
         lv = r["levels"]
         hr = "—" if r["headline_ratio"] is None else f"{r['headline_ratio']:.0%}"
-        if r["fb_n"] >= MIN_SAMPLE:
+        if r.get("pinned"):
+            ag, concl = "—", "置顶来源(不计入一致率)"
+        elif r["fb_n"] >= MIN_SAMPLE:
             rate = r["agree"] / r["fb_n"]
             ag, concl = f"{rate:.0%}", "可参考"
         else:

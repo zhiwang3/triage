@@ -13,11 +13,12 @@ CREATE TABLE IF NOT EXISTS item(
 CREATE TABLE IF NOT EXISTS card(
   item_id INTEGER PRIMARY KEY, domain INT, is_action INT, is_fact INT, half_life TEXT,
   value_score REAL, value_level TEXT, conclusion TEXT, why TEXT, implication TEXT,
-  numbers_json TEXT, number_warning INT DEFAULT 0, structural INT, emotional INT, offline INT DEFAULT 0);
+  numbers_json TEXT, number_warning INT DEFAULT 0, structural INT, emotional INT, offline INT DEFAULT 0,
+  model_name TEXT DEFAULT '', prompt_version TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS placement(
   item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT);
 CREATE TABLE IF NOT EXISTS fetch_log(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, run_at TEXT, run_date TEXT, ok INT, error TEXT, n_items INT);
-CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT, revoked INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
 """
 
@@ -34,6 +35,13 @@ MIGRATIONS = {
         ("meta_only", "INT DEFAULT 0"),
         ("is_rest", "INT DEFAULT 0"),
         ("event_id", "INT"),
+    ],
+    "card": [
+        ("model_name", "TEXT DEFAULT ''"),
+        ("prompt_version", "TEXT DEFAULT ''"),
+    ],
+    "feedback": [
+        ("revoked", "INT DEFAULT 0"),
     ],
 }
 
@@ -101,11 +109,11 @@ class Store:
         return cur.lastrowid
 
     def undo_feedback(self, item_id):
-        """撤销该条目最近一次反馈,返回被删除的行数。"""
-        r = self.q("SELECT id FROM feedback WHERE item_id=? ORDER BY id DESC LIMIT 1", (item_id,))
+        """软撤销该条目最近一次有效反馈(保留历史记录),返回被撤销的行数。"""
+        r = self.q("SELECT id FROM feedback WHERE item_id=? AND COALESCE(revoked,0)=0 ORDER BY id DESC LIMIT 1", (item_id,))
         if not r:
             return 0
-        self.x("DELETE FROM feedback WHERE id=?", (r[0]["id"],))
+        self.x("UPDATE feedback SET revoked=1 WHERE id=?", (r[0]["id"],))
         return 1
 
     def latest_feedback_map(self, item_ids):
@@ -113,7 +121,7 @@ class Store:
             return {}
         rows = self.q(
             f"SELECT item_id, kind, reason FROM feedback WHERE id IN "
-            f"(SELECT MAX(id) FROM feedback WHERE item_id IN ({','.join('?'*len(item_ids))}) GROUP BY item_id)",
+            f"(SELECT MAX(id) FROM feedback WHERE COALESCE(revoked,0)=0 AND item_id IN ({','.join('?'*len(item_ids))}) GROUP BY item_id)",
             tuple(item_ids))
         return {r["item_id"]: {"kind": r["kind"], "reason": r["reason"]} for r in rows}
 

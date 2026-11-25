@@ -55,11 +55,13 @@ def select(cands, window, w):
     pool = [c for c in cands if eligible(window, c["value_level"], c["half_life"], bool(c.get("pinned")))]
     pool.sort(key=lambda c: (bool(c.get("pinned")), c["value_score"], c["published_at"] or ""), reverse=True)
     n_head = w["windows"][window]["headlines"]
-    heads, rest = [], []
+    max_pinned = w.get("max_pinned", 3)
+    heads, rest, pinned_used = [], [], 0
     for c in pool:
-        if c.get("pinned"):
+        if len(heads) < n_head and c.get("pinned") and pinned_used < max_pinned:
             heads.append(c)
-        elif not c.get("meta_only") and len(heads) < n_head:
+            pinned_used += 1
+        elif len(heads) < n_head and not c.get("meta_only") and not c.get("pinned"):
             heads.append(c)
         else:
             rest.append(c)

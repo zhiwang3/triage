@@ -10,7 +10,7 @@ def select_eval_items(store, limit=8):
     """优先抽样已有用户反馈的非休息区条目,不足再补最近条目。"""
     rows = store.q(
         """SELECT i.id, i.title, i.summary_text, s.name sname, s.primary_domain pd, s.is_primary ip,
-                  (SELECT f.kind FROM feedback f WHERE f.item_id=i.id ORDER BY f.id DESC LIMIT 1) fb_kind
+                  (SELECT f.kind FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 ORDER BY f.id DESC LIMIT 1) fb_kind
            FROM item i JOIN source s ON s.id=i.source_id
            WHERE i.is_rest=0
            ORDER BY (fb_kind IS NOT NULL) DESC, i.id DESC LIMIT ?""", (int(limit),))
