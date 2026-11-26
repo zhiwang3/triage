@@ -312,4 +312,23 @@ def test_r20_dynamic_few_shot_and_clean_card(store):
     assert '<div class="num">原文：' not in html
 
 
+def test_force_appends_without_overwriting_headlines(store):
+    ann = OfflineAnnotator()
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text" and s["status"] == "enabled"]
+    w_cap = dict(W, max_annotate_per_run=2)
+    r1 = run_window(store, ann, "morning", use_samples=True, today="2026-11-26", sources=srcs, w=w_cap)
+    assert r1["deferred"] > 0 and r1["headlines"] > 0
+    first_heads = [x["item_id"] for x in store.q(
+        "SELECT item_id FROM placement WHERE run_date='2026-11-26' AND window='morning' AND tier='headline' ORDER BY rank")]
+    r2 = run_window(store, ann, "morning", use_samples=True, force=True, today="2026-11-26", sources=srcs, w=w_cap)
+    after_heads = [x["item_id"] for x in store.q(
+        "SELECT item_id FROM placement WHERE run_date='2026-11-26' AND window='morning' AND tier='headline' ORDER BY rank")]
+    # 原有头条必须完整保留,新增结果追加在后且总数不超配额
+    assert first_heads == after_heads[:len(first_heads)]
+    assert len(after_heads) <= W["windows"]["morning"]["headlines"]
+    assert len(after_heads) >= len(first_heads)
+    assert r2["headlines"] + len(first_heads) == len(after_heads)
+
+
+
 

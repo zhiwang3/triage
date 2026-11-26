@@ -179,17 +179,28 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     cands = [dict(r) for r in store.q(
         "SELECT i.id, i.published_at, i.meta_only, i.depth_level, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life "
         "FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id WHERE i.assigned=0 AND i.is_rest=0")]
-    if force:
-        store.x("DELETE FROM placement WHERE run_date=? AND window=?", (today, window))
     reps, merged_ids = _dedup_by_event(store, cands)
     for mid in merged_ids:
         store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (mid, today, window, "merged", 0))
         store.x("UPDATE item SET assigned=1 WHERE id=?", (mid,))
 
-    heads, sec, over = scorer.select(reps, window, w)
+    used = {r["tier"]: r["n"] for r in store.q(
+        "SELECT tier, COUNT(*) n FROM placement WHERE run_date=? AND window=? GROUP BY tier", (today, window))}
+    used_pinned = store.q(
+        "SELECT COUNT(*) n FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id "
+        "WHERE p.run_date=? AND p.window=? AND p.tier='headline' AND s.pinned=1", (today, window))[0]["n"]
+    w_rem = dict(w)
+    w_rem["windows"] = dict(w["windows"])
+    w_rem["windows"][window] = dict(
+        w["windows"][window], headlines=max(0, w["windows"][window]["headlines"] - used.get("headline", 0)))
+    w_rem["secondary"] = max(0, w["secondary"] - used.get("secondary", 0))
+    w_rem["max_pinned"] = max(0, w.get("max_pinned", 3) - used_pinned)
+
+    heads, sec, over = scorer.select(reps, window, w_rem)
     for tier, lst in (("headline", heads), ("secondary", sec), ("overflow", over)):
+        base_rank = used.get(tier, 0)
         for rank, c in enumerate(lst):
-            store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (c["id"], today, window, tier, rank))
+            store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (c["id"], today, window, tier, base_rank + rank))
             store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
     for c in reps:
         if c["value_level"] == "low" or window == "evening":
