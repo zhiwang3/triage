@@ -126,6 +126,42 @@ sources:
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC55ahPQ7m5iJdVWcOfmuE6g"}
     sample: samples/wushi_caijing_yt.xml
+  - id: fenxishi_boden_yt
+    name: 分析师宁辉Boden (YouTube)
+    status: enabled
+    primary_domain: 3
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCguNyhKsMZWaUEnMmua2Vgw"}
+    sample: samples/fenxishi_boden_yt.xml
+  - id: cls_tongxue_yt
+    name: CLS同学 (YouTube)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCHk2-K818lPr6bxjwERfUDg"}
+    sample: samples/cls_tongxue_yt.xml
+  - id: guoji_qiju_yt
+    name: 国际棋局 (YouTube)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCsTKlnf2bQMC0yXyp71AWsA"}
+    sample: samples/guoji_qiju_yt.xml
+  - id: doria_yt
+    name: 无限进化的Doria (YouTube)
+    status: enabled
+    primary_domain: 5
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCCigBYRmctnHFC4o680p0cg"}
+    sample: samples/doria_yt.xml
   - id: farnam_street_yt
     name: Farnam Street (YouTube)
     status: enabled
@@ -209,33 +245,6 @@ sources:
     kind: video
     channel: {type: bilibili_space, url: "https://space.bilibili.com/2026173074"}
     note: 已有 YouTube 官方 RSS (wen_junyan_yt) 启用，B站留作备选
-  - id: cls_tongxue_bili
-    name: CLS同学 (Bilibili)
-    status: pending
-    primary_domain: 1
-    is_primary: false
-    purpose: research
-    kind: video
-    channel: {type: bilibili_space, url: "https://space.bilibili.com/1575688490"}
-    note: B站无官方 RSS；若查到其 YouTube channel_id 可改为 youtube_rss 启用
-  - id: wushi_caijing_bili
-    name: 巫师财经 (Bilibili)
-    status: pending
-    primary_domain: 3
-    is_primary: false
-    purpose: consume
-    kind: video
-    channel: {type: bilibili_space, url: "https://space.bilibili.com/472747194"}
-    note: B站无官方 RSS；若查到其 YouTube channel_id 可改为 youtube_rss 启用
-  - id: fenxishi_boden_bili
-    name: 分析师Boden (Bilibili)
-    status: pending
-    primary_domain: 3
-    is_primary: false
-    purpose: research
-    kind: video
-    channel: {type: bilibili_space, url: "https://space.bilibili.com/598765432"}
-    note: B站无官方 RSS（另请复核 MID 598765432 是否准确）
   - id: nie_huihua_bili
     name: 聂辉华教授 (Bilibili)
     status: pending
@@ -263,15 +272,6 @@ sources:
     kind: video
     channel: {type: bilibili_space, url: "https://space.bilibili.com/369287008"}
     note: 需求 5.2 标注归属待确认；B站无官方 RSS
-  - id: guoji_qiju_yt
-    name: 国际棋局 (YouTube)
-    status: pending
-    primary_domain: 1
-    is_primary: false
-    purpose: consume
-    kind: video
-    channel: {type: manual, url: "https://www.youtube.com/@GUOJIQIJU"}
-    note: 补全 UC... channel_id 后可改为 youtube_rss 启用
   - id: ziming_jiedu
     name: 子明解读
     status: pending
@@ -373,15 +373,6 @@ sources:
     kind: video
     channel: {type: manual, url: ""}
     note: B站/抖音封闭平台，当前走手动转发
-  - id: doria
-    name: 无限进化的Doria
-    status: pending
-    primary_domain: 5
-    is_primary: false
-    purpose: consume
-    kind: video
-    channel: {type: manual, url: "https://www.youtube.com/@LoveDoria"}
-    note: 已确认 YouTube 句柄 @LoveDoria，补全 UC... channel_id 后可改为 youtube_rss 启用
   - id: zhongjin_dianjing
     name: 中金点睛
     status: pending

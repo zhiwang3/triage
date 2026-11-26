@@ -37,6 +37,14 @@ SRC = {
         ("宏观利率周期与美股估值框架拆解", "视频简介：从利率周期与现金流贴现角度分析当前大类资产配置逻辑。")]),
     "wushi_caijing_yt": ("巫师财经", [
         ("资本市场周期与商业案例复盘", "视频简介：回顾重大商业并购背后的资本博弈逻辑。")]),
+    "fenxishi_boden_yt": ("分析师宁辉Boden", [
+        ("以日为鉴：产业转型期的职业与资产选择", "视频简介：结合历史周期拆解当前产业升级与个人路径选择。")]),
+    "cls_tongxue_yt": ("CLS同学", [
+        ("宏观政策与重点行业财报周期拆解", "视频简介：从供需结构与财务指标视角分析产业链趋势。")]),
+    "guoji_qiju_yt": ("国际棋局", [
+        ("大国博弈与地缘格局最新推演", "视频简介：梳理近期国际贸易、关税与区域安全格局变动。")]),
+    "doria_yt": ("无限进化的Doria", [
+        ("AI 工具与个人高效工作流实战", "视频简介：分享如何用 AI 辅助日常复盘与知识产出。")]),
     "farnam_street_yt": ("Farnam Street YouTube", [
         ("How to avoid availability bias in complex decisions", "Video summary: practical mental models for decision hygiene.")]),
     "stratechery_yt": ("Stratechery YouTube", [
