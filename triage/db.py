@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS card(
 CREATE TABLE IF NOT EXISTS placement(
   item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT, slot_tag TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS fetch_log(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, run_at TEXT, run_date TEXT, ok INT, error TEXT, n_items INT);
-CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT, revoked INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT, revoked INT DEFAULT 0, signal_type TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
 """
 
@@ -49,11 +49,27 @@ MIGRATIONS = {
     ],
     "feedback": [
         ("revoked", "INT DEFAULT 0"),
+        ("signal_type", "TEXT DEFAULT ''"),
     ],
     "placement": [
         ("slot_tag", "TEXT DEFAULT ''"),
     ],
 }
+
+
+def classify_signal(kind, reason=None):
+    """R8: 区分正向/中性/质量/偏好/重复/通用负向信号,避免个人偏好与内容质量混为一谈。"""
+    if kind in ("worth", "post_read_worth", "move_up"):
+        return "positive"
+    if kind in ("neutral", "post_read_neutral"):
+        return "neutral"
+    if reason in ("质量差", "太浅", "情绪化"):
+        return "quality"
+    if reason in ("与我无关", "时机不对"):
+        return "preference"
+    if reason == "重复":
+        return "duplicate"
+    return "negative"
 
 
 def now():
@@ -84,6 +100,10 @@ class Store:
             self.c.execute("UPDATE item SET depth_level='L0', depth_reason='仅获取标题（无正文）' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) < 20")
             self.c.execute("UPDATE item SET depth_level='L1', depth_reason='仅含简短导语/可能受付费墙限制' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) BETWEEN 20 AND 259")
             self.c.execute("UPDATE item SET depth_level='L2', depth_reason='完整正文' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) >= 260")
+        if "feedback.signal_type" in added:
+            for r in self.c.execute("SELECT id, kind, reason FROM feedback WHERE COALESCE(signal_type,'')=''").fetchall():
+                self.c.execute("UPDATE feedback SET signal_type=? WHERE id=?",
+                               (classify_signal(r["kind"], r["reason"]), r["id"]))
         self.c.commit()
 
     def q(self, sql, args=()):
@@ -128,9 +148,21 @@ class Store:
     def log_usage(self, event, window=None, item_id=None):
         self.x("INSERT INTO usage_log(event,window,item_id,ts) VALUES(?,?,?,?)", (event, window, item_id, now()))
 
-    def add_feedback(self, item_id, kind, reason=None):
-        cur = self.x("INSERT INTO feedback(item_id,kind,reason,ts) VALUES(?,?,?,?)", (item_id, kind, reason, now()))
+    def add_feedback(self, item_id, kind, reason=None, signal_type=None):
+        sig = signal_type or classify_signal(kind, reason)
+        cur = self.x("INSERT INTO feedback(item_id,kind,reason,ts,signal_type) VALUES(?,?,?,?,?)",
+                     (item_id, kind, reason, now(), sig))
         return cur.lastrowid
+
+    def set_feedback_reason(self, feedback_id, reason):
+        """R8: 为已记录的反馈补选可选理由并重算 signal_type。"""
+        r = self.q("SELECT kind FROM feedback WHERE id=? AND COALESCE(revoked,0)=0", (feedback_id,))
+        if not r:
+            return None
+        kind = r[0]["kind"]
+        sig = classify_signal(kind, reason)
+        self.x("UPDATE feedback SET reason=?, signal_type=? WHERE id=?", (reason, sig, feedback_id))
+        return kind, reason, sig
 
     def undo_feedback(self, item_id):
         """软撤销该条目最近一次有效反馈(保留历史记录),返回被撤销的行数。"""
@@ -144,10 +176,10 @@ class Store:
         if not item_ids:
             return {}
         rows = self.q(
-            f"SELECT item_id, kind, reason FROM feedback WHERE id IN "
+            f"SELECT id, item_id, kind, reason, COALESCE(signal_type,'') signal_type FROM feedback WHERE id IN "
             f"(SELECT MAX(id) FROM feedback WHERE COALESCE(revoked,0)=0 AND item_id IN ({','.join('?'*len(item_ids))}) GROUP BY item_id)",
             tuple(item_ids))
-        return {r["item_id"]: {"kind": r["kind"], "reason": r["reason"]} for r in rows}
+        return {r["item_id"]: {"id": r["id"], "kind": r["kind"], "reason": r["reason"], "signal_type": r["signal_type"]} for r in rows}
 
     def clear_personal(self):
         for t in ("feedback", "usage_log"):

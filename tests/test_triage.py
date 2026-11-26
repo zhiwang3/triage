@@ -410,5 +410,42 @@ def test_evening_classic_fixed_slot_and_quota(store):
     assert [x["item_id"] for x in next_classic] == [id_cl2]
 
 
+def test_r8_feedback_simplified_and_signal_split(store):
+    from triage import pipeline
+    ann = OfflineAnnotator()
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text" and s["status"] == "enabled"]
+    w_small = dict(W, windows=dict(W["windows"], morning=dict(W["windows"]["morning"], headlines=1)))
+    run_window(store, ann, "morning", use_samples=True, today="2026-11-26", sources=srcs, w=w_small)
+    c = TestClient(create_app(store, w_small, annotator=ann))
+    html = c.get("/?window=morning&date=2026-11-26").text
+    assert 'data-promote="0"' in html and 'data-promote="1"' in html and "该进头条" in html
+    assert "该进头条" in c.get("/archive?status=dropped").text
+
+    rows = store.q("SELECT id, title FROM item WHERE annotated=1 ORDER BY id LIMIT 4")
+    # 一般(neutral): 记录为 signal_type='neutral', 不进 report.py 一致率分母也不进 Few-Shot
+    r_neu = c.post("/feedback", data={"item_id": rows[0]["id"], "kind": "neutral"}).json()
+    assert r_neu["ok"] and r_neu["signal_type"] == "neutral" and r_neu["label"] == "一般"
+    rep = report_mod.build(store)
+    assert sum(r["fb_n"] for r in rep) == 0
+
+    # 没必要 -> 先落库为 negative, 后续可选补理由触发 quality / preference / duplicate
+    r_neg = c.post("/feedback", data={"item_id": rows[1]["id"], "kind": "not_needed"}).json()
+    assert r_neg["ok"] and r_neg["signal_type"] == "negative" and r_neg["label"] == "没必要"
+    r_rsn = c.post(f"/feedback/{r_neg['id']}/reason", data={"reason": "质量差"}).json()
+    assert r_rsn["ok"] and r_rsn["signal_type"] == "quality" and r_rsn["label"] == "没必要（质量差）"
+
+    r_pref = c.post("/feedback", data={"item_id": rows[2]["id"], "kind": "not_needed", "reason": "与我无关"}).json()
+    assert r_pref["signal_type"] == "preference"
+    r_dup = c.post("/feedback", data={"item_id": rows[3]["id"], "kind": "not_needed", "reason": "重复"}).json()
+    assert r_dup["signal_type"] == "duplicate"
+
+    # build_few_shot 应过滤“重复”条目,并区分质量(depth)与偏好(relevance)提示
+    fs = pipeline.build_few_shot(store)
+    assert rows[3]["title"] not in fs
+    assert "质量差" in fs and "应降 depth" in fs
+    assert "与我无关" in fs and "应降 relevance" in fs
+    assert rows[0]["title"] not in fs
+
+
 
 

@@ -10,10 +10,11 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
 .bar input{padding:4px 8px;border:1px solid #ccc;border-radius:4px;width:220px}
 .card{background:#fff;border:1px solid #e3e3dc;border-radius:8px;padding:12px 14px;margin:10px 0}
 .tag{font-size:12px;color:#666}.score{font-size:12px;color:#374151;background:#f3f4f6;padding:4px 8px;border-radius:4px;margin:6px 0}
-.fb{margin-top:6px;display:flex;align-items:center;gap:6px}
+.fb{margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fb button{border:1px solid #ccc;background:#fff;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:12px}
 .fb .recorded{font-size:12px;color:#2b6b3f;background:#edf7ef;border:1px solid #b7dfc1;padding:2px 8px;border-radius:4px}
 .fb .undo{border:none;background:none;color:#666;text-decoration:underline;cursor:pointer;font-size:12px}
+.fb .rsn{font-size:12px;color:#666;margin-left:2px}
 </style></head><body>
 <h2>历史与淘汰透明区</h2>
 <nav>
@@ -46,27 +47,36 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
   {% if c.why %}<div class="tag">为何值得看：{{c.why}}</div>{% endif %}
   {% if c.score_parts %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>
   {% elif c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
-  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}"></div>
+  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
 
 <script>
-function renderFb(id, label){
+function renderFb(id, label, fbId, kind, reason){
   const box=document.getElementById('fb-'+id); if(!box) return;
   if(label){
-    box.innerHTML=`<span class="recorded">已记录：${label}</span><button class="undo" onclick="undoFb(${id})">撤销</button>`;
+    let opt='';
+    if(kind==='not_needed' && !reason && fbId){
+      opt=`<span class="rsn">可跳过原因：</span><button onclick="addReason(${id},${fbId},'重复')">重复</button><button onclick="addReason(${id},${fbId},'与我无关')">与我无关</button><button onclick="addReason(${id},${fbId},'质量差')">质量差</button>`;
+    }
+    box.innerHTML=`<span class="recorded">已记录：${label}</span>${opt}<button class="undo" onclick="undoFb(${id})">撤销</button>`;
   } else {
-    box.innerHTML=`<button onclick="sendFb(${id},'move_up')">误杀了（该更靠前）</button><button onclick="sendFb(${id},'worth')">值得</button><button onclick="sendFb(${id},'not_needed','确实没必要')">确实没必要</button>`;
+    box.innerHTML=`<button onclick="sendFb(${id},'worth')">值得</button><button onclick="sendFb(${id},'neutral')">一般</button><button onclick="sendFb(${id},'not_needed')">没必要</button><button onclick="sendFb(${id},'move_up')">该进头条</button>`;
   }
 }
-document.querySelectorAll('.fb').forEach(el=>renderFb(el.id.replace('fb-',''), el.dataset.recorded));
+document.querySelectorAll('.fb').forEach(el=>renderFb(el.id.replace('fb-',''), el.dataset.recorded, el.dataset.fbid, el.dataset.kind, el.dataset.reason));
 async function sendFb(id,kind,reason){
   const f=new FormData(); f.append('item_id',id); f.append('kind',kind); if(reason)f.append('reason',reason);
   const r=await fetch('/feedback',{method:'POST',body:f}); const d=await r.json();
-  if(d.ok) renderFb(id, d.label);
+  if(d.ok) renderFb(id, d.label, d.id, d.kind, d.reason);
+}
+async function addReason(itemId, fbId, reason){
+  const f=new FormData(); f.append('reason',reason);
+  const r=await fetch('/feedback/'+fbId+'/reason',{method:'POST',body:f}); const d=await r.json();
+  if(d.ok) renderFb(itemId, d.label, d.id, d.kind, d.reason);
 }
 async function undoFb(id){
   const r=await fetch('/feedback/'+id,{method:'DELETE'}); const d=await r.json();
-  if(d.ok) renderFb(id, '');
+  if(d.ok) renderFb(id, '', '', '', '');
 }
 </script></body></html>

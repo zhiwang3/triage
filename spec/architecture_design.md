@@ -96,7 +96,7 @@ flowchart LR
 | `card` | `item_id(PK), domain, is_action, is_fact, half_life, value_score, value_level, conclusion, why, implication, numbers_json, number_warning, structural, emotional, offline` | 新增 `model_name`、`prompt_version`、`relevance`、`depth` |
 | `placement` | `item_id(PK), run_date, window, tier, rank, slot_tag` | `tier` 取值：`headline / secondary / overflow / archive / merged`；新增 `slot_tag`（`'' / classic / carryover`） |
 | `fetch_log` | `id, source_id, run_at, run_date, ok, error, n_items` | 记录每次采集成功/失败与原因，首页与报告可见 |
-| `feedback` | `id, item_id, kind, reason, ts` | 新增 `revoked` 支持软撤销保留历史；同一条目取最新未撤销反馈 |
+| `feedback` | `id, item_id, kind, reason, ts` | 新增 `revoked`（软撤销保留历史）与 `signal_type`（区分 `positive/neutral/quality/preference/duplicate/negative`） |
 | `usage_log` | `id, event, window, item_id, ts` | 记录点击与使用事件，`purge_old_logs(365)` 自动清理过期日志 |
 
 ---
@@ -109,7 +109,7 @@ flowchart LR
   - `GET /rest`：独立休息区（限时防沉迷，不评分）。
   - `GET /report`：在线查看各来源样本分布与一致率统计。
   - `POST /submit`：手动转发链接/正文直通分诊流水线。
-  - `POST /feedback` & `DELETE /feedback/{item_id}`：记录反馈与一键软撤销。
+  - `POST /feedback`、`POST /feedback/{feedback_id}/reason` & `DELETE /feedback/{item_id}`：三态反馈、可选理由补填与一键软撤销。
   - `GET /go/{item_id}` & `GET /reminders.ics`：外跳原文打点与日历窗口提醒。
 - **CLI 子命令（`triage/__main__.py`）**：
   - `run`（支持 `--window` / `--samples` / `--offline` / `--model` / `--force`）

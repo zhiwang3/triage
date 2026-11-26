@@ -16,9 +16,9 @@ def _make_sim(annotator):
 
 
 def build_few_shot(store, max_pos=4, max_neg=4):
-    """R20: 从近期有效纯文本(非L0)用户反馈自动抽取正负示例,避免无简介视频污染文本模型。"""
+    """R20/R8: 从近期有效纯文本(非L0)用户反馈自动抽取正负示例,过滤重复项并区分质量/偏好信号。"""
     rows = store.q(
-        """SELECT f.kind, f.reason, i.title, s.name sname, COALESCE(c.conclusion, '') conclusion
+        """SELECT f.kind, f.reason, COALESCE(f.signal_type,'') signal_type, i.title, s.name sname, COALESCE(c.conclusion, '') conclusion
            FROM feedback f
            JOIN item i ON i.id=f.item_id
            JOIN source s ON s.id=i.source_id
@@ -29,12 +29,21 @@ def build_few_shot(store, max_pos=4, max_neg=4):
     pos, neg = [], []
     for r in rows:
         k = r["kind"]
+        sig = r["signal_type"]
+        rsn = r["reason"] or ""
         if k in POS_KINDS and len(pos) < max_pos:
             snippet = f"（{r['conclusion'][:50]}）" if r["conclusion"] else ""
             pos.append(f"- [{r['sname']}] {r['title']}{snippet}")
         elif k in NEG_KINDS and len(neg) < max_neg:
-            rsn = f"原因:{r['reason']}" if r["reason"] else "没必要"
-            neg.append(f"- [{r['sname']}] {r['title']}（{rsn}）")
+            if sig == "duplicate" or rsn == "重复":
+                continue  # 重复条目仅因已出现而略过,不应教模型否定同类好选题
+            if sig == "quality" or rsn in ("质量差", "太浅", "情绪化"):
+                note = f"质量差：{rsn or '太浅'}，应降 depth"
+            elif sig == "preference" or rsn in ("与我无关", "时机不对"):
+                note = f"与我无关：{rsn}，应降 relevance"
+            else:
+                note = f"原因:{rsn}" if rsn else "没必要"
+            neg.append(f"- [{r['sname']}] {r['title']}（{note}）")
         if len(pos) >= max_pos and len(neg) >= max_neg:
             break
     if not pos and not neg:

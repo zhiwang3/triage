@@ -12,6 +12,7 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
 .fb button,.fb select{border:1px solid #ccc;background:#fff;border-radius:4px;padding:3px 9px;cursor:pointer;font-size:13px}
 .fb .recorded{font-size:13px;color:#2b6b3f;background:#edf7ef;border:1px solid #b7dfc1;padding:2px 8px;border-radius:4px}
 .fb .undo{border:none;background:none;color:#666;text-decoration:underline;cursor:pointer;font-size:12px;padding:2px 4px}
+.fb .rsn{font-size:12px;color:#666;margin-left:2px}
 .warn{background:#fff4e0;border:1px solid #f0d49a;border-radius:6px;padding:8px 12px;margin:10px 0;font-size:13px}
 .banner{background:#eef;padding:6px 12px;border-radius:6px;font-size:13px;margin:8px 0}
 details.sec{border-bottom:1px solid #e3e3dc;padding:8px 0}details.sec summary{cursor:pointer}
@@ -68,7 +69,7 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
     <div>{{c.score_parts}}</div>
     {% if c.event_items %}<ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>{% endif %}
   </details>
-  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}"></div>
+  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-promote="0" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
 
@@ -82,7 +83,7 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
   <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
     <ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>
   </details>{% endif %}
-  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}"></div>
+  <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-promote="1" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </details>{% endfor %}{% endif %}
 {% if generated %}<div class="end">今天到此结束 · 本窗口内容已读完</div>{% endif %}
 {% endif %}
@@ -90,29 +91,38 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
 <div id="modal-bg"><div id="postread">
   <h4>看完这篇，觉得有价值吗？</h4>
   <div class="pt" id="pr-title"></div>
-  <div><button class="primary" onclick="pr('post_read_worth')">值得</button><button onclick="pr('post_read_not')">不值得</button><button onclick="hidePr()">跳过</button></div>
+  <div><button class="primary" onclick="pr('post_read_worth')">值得</button><button onclick="pr('post_read_neutral')">一般</button><button onclick="pr('post_read_not')">不值得</button><button onclick="hidePr()">跳过</button></div>
 </div></div>
 
 <script>
-function renderFb(id, label){
+function renderFb(id, label, promote, fbId, kind, reason){
   const box=document.getElementById('fb-'+id); if(!box) return;
+  const canPromote=promote!==undefined ? Number(promote) : Number(box.dataset.promote||0);
   if(label){
-    box.innerHTML=`<span class="recorded">已记录：${label}</span><button class="undo" onclick="undoFb(${id})">撤销</button>`;
+    let opt='';
+    if(kind==='not_needed' && !reason && fbId){
+      opt=`<span class="rsn">可跳过原因：</span><button onclick="addReason(${id},${fbId},'重复')">重复</button><button onclick="addReason(${id},${fbId},'与我无关')">与我无关</button><button onclick="addReason(${id},${fbId},'质量差')">质量差</button>`;
+    }
+    box.innerHTML=`<span class="recorded">已记录：${label}</span>${opt}<button class="undo" onclick="undoFb(${id})">撤销</button>`;
   } else {
-    box.innerHTML=`<button onclick="sendFb(${id},'worth')">值得</button>
-      <select onchange="if(this.value)sendFb(${id},'not_needed',this.value)"><option value="">没必要 ▾</option><option>重复</option><option>与我无关</option><option>太浅</option><option>情绪化</option><option>时机不对</option></select>
-      <button onclick="sendFb(${id},'move_up')">该更靠前</button>`;
+    const promoBtn=canPromote ? `<button onclick="sendFb(${id},'move_up')">该进头条</button>` : '';
+    box.innerHTML=`<button onclick="sendFb(${id},'worth')">值得</button><button onclick="sendFb(${id},'neutral')">一般</button><button onclick="sendFb(${id},'not_needed')">没必要</button>${promoBtn}`;
   }
 }
-document.querySelectorAll('.fb').forEach(el=>renderFb(el.id.replace('fb-',''), el.dataset.recorded));
+document.querySelectorAll('.fb').forEach(el=>renderFb(el.id.replace('fb-',''), el.dataset.recorded, el.dataset.promote, el.dataset.fbid, el.dataset.kind, el.dataset.reason));
 async function sendFb(id,kind,reason){
   const f=new FormData(); f.append('item_id',id); f.append('kind',kind); if(reason)f.append('reason',reason);
   const r=await fetch('/feedback',{method:'POST',body:f}); const d=await r.json();
-  if(d.ok) renderFb(id, d.label);
+  if(d.ok) renderFb(id, d.label, undefined, d.id, d.kind, d.reason);
+}
+async function addReason(itemId, fbId, reason){
+  const f=new FormData(); f.append('reason',reason);
+  const r=await fetch('/feedback/'+fbId+'/reason',{method:'POST',body:f}); const d=await r.json();
+  if(d.ok) renderFb(itemId, d.label, undefined, d.id, d.kind, d.reason);
 }
 async function undoFb(id){
   const r=await fetch('/feedback/'+id,{method:'DELETE'}); const d=await r.json();
-  if(d.ok) renderFb(id, '');
+  if(d.ok) renderFb(id, '', undefined, '', '', '');
 }
 function pend(id,title){localStorage.setItem('pending',JSON.stringify({id,title}))}
 function showPr(){

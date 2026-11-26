@@ -19,9 +19,11 @@ KIND = {"text": "", "video": "视频", "podcast": "播客"}
 LEVEL_CN = {"high": "高", "mid": "中", "low": "低"}
 FB_LABEL = {
     "worth": "值得",
+    "neutral": "一般",
     "not_needed": "没必要",
-    "move_up": "该更靠前",
+    "move_up": "该进头条",
     "post_read_worth": "看完：值得",
+    "post_read_neutral": "看完：一般",
     "post_read_not": "看完：不值得",
 }
 TIER_REASON = {
@@ -111,8 +113,14 @@ def create_app(store=None, weights=None, annotator=None):
             if fb:
                 lbl = FB_LABEL.get(fb["kind"], fb["kind"])
                 d["my_fb"] = f"{lbl}（{fb['reason']}）" if fb.get("reason") else lbl
+                d["my_fb_id"] = fb.get("id", "")
+                d["my_fb_kind"] = fb.get("kind", "")
+                d["my_fb_reason"] = fb.get("reason") or ""
             else:
                 d["my_fb"] = ""
+                d["my_fb_id"] = ""
+                d["my_fb_kind"] = ""
+                d["my_fb_reason"] = ""
             if d["status_badge"] and d.get("tier") is None:
                 d["tier_reason"] = d["status_badge"]
             else:
@@ -226,10 +234,22 @@ def create_app(store=None, weights=None, annotator=None):
     def feedback(item_id: int = Form(...), kind: str = Form(...), reason: str = Form(None)):
         if kind not in FB_LABEL:
             return JSONResponse({"ok": False}, status_code=400)
+        from .db import classify_signal
         fid = store.add_feedback(item_id, kind, reason)
+        sig = classify_signal(kind, reason)
         lbl = FB_LABEL[kind]
         text = f"{lbl}（{reason}）" if reason else lbl
-        return {"ok": True, "id": fid, "label": text}
+        return {"ok": True, "id": fid, "kind": kind, "reason": reason or "", "signal_type": sig, "label": text}
+
+    @app.post("/feedback/{feedback_id}/reason")
+    def feedback_reason(feedback_id: int, reason: str = Form(...)):
+        res = store.set_feedback_reason(feedback_id, reason)
+        if not res:
+            return JSONResponse({"ok": False}, status_code=404)
+        kind, rsn, sig = res
+        lbl = FB_LABEL.get(kind, kind)
+        text = f"{lbl}（{rsn}）" if rsn else lbl
+        return {"ok": True, "id": feedback_id, "kind": kind, "reason": rsn, "signal_type": sig, "label": text}
 
     @app.delete("/feedback/{item_id}")
     def undo_feedback(item_id: int):
