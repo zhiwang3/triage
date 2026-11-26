@@ -74,7 +74,7 @@ def _entry_time(e):
     return datetime(*t[:6], tzinfo=timezone.utc) if t else None
 
 
-def parse_feed_bytes(data, limit, max_age_days, now=None, fetch_page=True):
+def parse_feed_bytes(data, limit, max_age_days, now=None, fetch_page=True, skip_urls=None):
     feed = feedparser.parse(data)
     if feed.bozo and not feed.entries:
         raise ValueError(f"RSS 解析失败: {feed.bozo_exception}")
@@ -91,7 +91,7 @@ def parse_feed_bytes(data, limit, max_age_days, now=None, fetch_page=True):
         if len(body) < len(summary):
             body = summary
         link = e.get("link", "")
-        if fetch_page and len(body) < 600 and link:
+        if fetch_page and len(body) < 600 and link and not (skip_urls and link in skip_urls):
             body = _page_text(link) or body
         if not link or not e.get("title"):
             continue
@@ -191,8 +191,10 @@ def fetch_youtube_transcript(video_id, allow_asr=False, timeout=12):
     return "", ""
 
 
-def _enrich_youtube_transcripts(items, allow_asr=False):
+def _enrich_youtube_transcripts(items, allow_asr=False, skip_urls=None):
     for it in items:
+        if skip_urls and it.get("url") in skip_urls:
+            continue
         vid = extract_youtube_id(it.get("url"))
         if not vid:
             continue
@@ -203,7 +205,7 @@ def _enrich_youtube_transcripts(items, allow_asr=False):
             it["transcript_source"] = tag
 
 
-def fetch_source(src, w, use_samples=False):
+def fetch_source(src, w, use_samples=False, skip_urls=None):
     """返回条目列表;任何失败抛异常,由调用方记录(失败必须可见)。"""
     limit, age = w["per_source_limit"], w["max_age_days"]
     ch = src["channel"]
@@ -214,15 +216,18 @@ def fetch_source(src, w, use_samples=False):
         return parse_feed_bytes(data, limit, None, fetch_page=False)
     try:
         if ch_type in ("rss", "youtube_rss", "podcast_rss"):
-            items = parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only)
+            items = parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only, skip_urls=skip_urls)
             if ch_type == "youtube_rss":
-                _enrich_youtube_transcripts(items, allow_asr=bool(src.get("allow_asr", False)))
+                _enrich_youtube_transcripts(items, allow_asr=bool(src.get("allow_asr", False)), skip_urls=skip_urls)
             return items
         links = parse_html_list(_http(ch["url"]).text, ch, limit)
         if not links:
             raise ValueError("列表页未解析到文章链接(页面可能改版)")
+        new_links = [u for u in links if not (skip_urls and u in skip_urls)]
+        if not new_links:
+            return []
         items = []
-        for u in links:
+        for u in new_links:
             try:
                 items.append(fetch_html_article(u))
             except Exception:
@@ -233,7 +238,7 @@ def fetch_source(src, w, use_samples=False):
     except Exception:
         if src.get("fallback"):
             fb = src["fallback"]
-            return parse_feed_bytes(_http(fb["url"]).content, limit, age, fetch_page=not meta_only)
+            return parse_feed_bytes(_http(fb["url"]).content, limit, age, fetch_page=not meta_only, skip_urls=skip_urls)
         raise
 
 

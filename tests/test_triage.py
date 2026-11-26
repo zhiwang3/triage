@@ -463,7 +463,7 @@ def test_youtube_caption_tier1_upgrade_and_fallback(store, monkeypatch):
                 "purpose": "research", "kind": "video", "rest": False, "pinned": False,
                 "channel": {"type": "youtube_rss", "url": "https://example.com/yt.xml"}}]
 
-    def fake_fetch(s, w, use_samples=False):
+    def fake_fetch(s, w, use_samples=False, skip_urls=None):
         return [
             {"url": "https://www.youtube.com/watch?v=abc12345678", "title": "带字幕深度AI访谈",
              "published_at": "2026-11-26T10:00:00Z", "text": "简短简介\n\n[视频字幕]\n" + ("深度技术讨论工作流分析 " * 30),
@@ -505,6 +505,33 @@ def test_sample_excerpt_head_mid_tail():
     assert len(out) <= 12000
     assert "[...中段略...]" in out
     assert "HEAD_MARK" in out and "MID_MARK" in out and "TAIL_MARK" in out
+
+
+def test_skip_known_urls_avoids_redundant_http(monkeypatch):
+    from triage import fetcher
+    rss_xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
+    <item><title>Known Item</title><link>https://example.com/known</link><description>Short</description></item>
+    <item><title>New Item</title><link>https://example.com/new</link><description>Short</description></item>
+    </channel></rss>"""
+    fetched_pages = []
+    monkeypatch.setattr(fetcher, "_page_text", lambda u: fetched_pages.append(u) or "Full body text " * 30)
+    items = fetcher.parse_feed_bytes(rss_xml, limit=5, max_age_days=None, fetch_page=True, skip_urls={"https://example.com/known"})
+    assert len(items) == 2 and fetched_pages == ["https://example.com/new"]
+
+    tr_calls = []
+    monkeypatch.setattr(fetcher, "fetch_youtube_transcript", lambda vid, allow_asr=False: tr_calls.append(vid) or ("tr", "yt_caption"))
+    fetcher._enrich_youtube_transcripts([
+        {"url": "https://www.youtube.com/watch?v=known123456", "text": ""},
+        {"url": "https://www.youtube.com/watch?v=fresh123456", "text": ""},
+    ], skip_urls={"https://www.youtube.com/watch?v=known123456"})
+    assert tr_calls == ["fresh123456"]
+
+    class _Resp:
+        text = '<a href="/research/old-post">old</a>'
+    monkeypatch.setattr(fetcher, "_http", lambda u, **kw: _Resp())
+    monkeypatch.setattr(fetcher, "fetch_html_article", lambda u: (_ for _ in ()).throw(AssertionError("should not fetch known article")))
+    src = {"id": "a", "channel": {"type": "html_list", "url": "https://example.com/research", "link_pattern": "^/research/[a-z0-9-]+$", "base": "https://example.com"}}
+    assert fetcher.fetch_source(src, {"per_source_limit": 5, "max_age_days": 30}, skip_urls={"https://example.com/research/old-post"}) == []
 
 
 

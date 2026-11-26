@@ -195,6 +195,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     if not force and store.q("SELECT 1 FROM placement WHERE run_date=? AND window=? LIMIT 1", (today, window)):
         return {"skipped": True}
     store.sync_sources(sources)
+    known_urls = store.existing_urls()
     texts, report = {}, {"failed": [], "new": 0, "annotate_failed": 0}
 
     for s in sources:
@@ -205,7 +206,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         meta_only = ch_type in ("youtube_rss", "podcast_rss")
         is_rest = bool(s.get("rest", False))
         try:
-            items = fetcher.fetch_source(s, w, use_samples)
+            items = fetcher.fetch_source(s, w, use_samples, skip_urls=known_urls)
             n = 0
             for it in items:
                 text, h, mins = fetcher.item_fields(it)

@@ -142,6 +142,9 @@ class Store:
     def hash_exists(self, h):
         return bool(self.q("SELECT 1 FROM item WHERE content_hash=?", (h,)))
 
+    def existing_urls(self):
+        return {r["url"] for r in self.q("SELECT url FROM item")}
+
     def log_fetch(self, source_id, ok, error, n, run_date):
         self.x("INSERT INTO fetch_log(source_id,run_at,run_date,ok,error,n_items) VALUES(?,?,?,?,?,?)",
                (source_id, now(), run_date, int(ok), error, n))
