@@ -251,5 +251,19 @@ def classify_depth(kind, text, meta_only=False, has_transcript=False):
     return ("L2", "完整正文")
 
 
+def sample_excerpt(text, limit=12000):
+    """超长正文/字幕采用头+中+尾三段采样(约 5:4:3),避免长文或长视频只看开头。"""
+    t = (text or "").strip()
+    if len(t) <= limit:
+        return t
+    sep = "\n\n[...中段略...]\n\n"
+    avail = max(30, limit - len(sep) * 2)
+    head_n = round(avail * 5 / 12)
+    mid_n = round(avail * 4 / 12)
+    tail_n = avail - head_n - mid_n
+    mid_start = max(head_n, (len(t) - mid_n) // 2)
+    return f"{t[:head_n]}{sep}{t[mid_start:mid_start + mid_n]}{sep}{t[-tail_n:]}"
+
+
 def item_fields(it):
     return it["text"], _hash(it["title"]), _read_minutes(it["text"] or it["title"])

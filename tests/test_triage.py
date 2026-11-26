@@ -495,5 +495,17 @@ def test_youtube_caption_tier1_upgrade_and_fallback(store, monkeypatch):
     assert "无字幕仅简介视频" not in fs
 
 
+def test_sample_excerpt_head_mid_tail():
+    from triage.fetcher import sample_excerpt
+    short = "短文本保留原文"
+    assert sample_excerpt(short, 12000) == short
+
+    long_txt = "HEAD_MARK " + ("a" * 14000) + " MID_MARK " + ("b" * 14000) + " TAIL_MARK"
+    out = sample_excerpt(long_txt, 12000)
+    assert len(out) <= 12000
+    assert "[...中段略...]" in out
+    assert "HEAD_MARK" in out and "MID_MARK" in out and "TAIL_MARK" in out
+
+
 
 

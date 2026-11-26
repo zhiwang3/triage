@@ -125,13 +125,14 @@ class Store:
 
     def add_item(self, source_id, url, title, published_at, text, content_hash, read_minutes,
                  kind="text", meta_only=False, is_rest=False, depth_level="L2", depth_reason=""):
-        """返回 item id;URL 已存在则返回 None(去重)。全文不入库,只存摘要片段。休息区条目不参与分级。"""
+        """返回 item id;URL 已存在则返回 None(去重)。全文不永久入库,仅存 <=12000 字头中尾采样片段。休息区条目不参与分级。"""
+        from .fetcher import sample_excerpt
         try:
             cur = self.x(
                 "INSERT INTO item(source_id,url,title,published_at,fetched_at,summary_text,content_hash,read_minutes,"
                 "kind,meta_only,is_rest,annotated,assigned,depth_level,depth_reason,ai_status,ai_error) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (source_id, url, title, published_at, now(), (text or "")[:3000], content_hash, read_minutes,
+                (source_id, url, title, published_at, now(), sample_excerpt(text, 12000), content_hash, read_minutes,
                  kind, int(meta_only), int(is_rest), int(is_rest), int(is_rest),
                  depth_level, depth_reason, "ok" if is_rest else "pending", ""))
             return cur.lastrowid

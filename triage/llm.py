@@ -69,9 +69,10 @@ class Annotation(BaseModel):
 
 
 def _build_prompt(source_name, title, text, default_domain, few_shot=""):
+    from .fetcher import sample_excerpt
     mem = f"<user_feedback_memory>\n{few_shot}\n</user_feedback_memory>\n" if few_shot else ""
     return (f"{mem}来源:{source_name}(默认领域 {default_domain})\n标题:{title}\n"
-            f"<article>\n{text[:12000]}\n</article>")
+            f"<article>\n{sample_excerpt(text, 12000)}\n</article>")
 
 
 class GeminiAnnotator:
