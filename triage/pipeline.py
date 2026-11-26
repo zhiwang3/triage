@@ -124,7 +124,7 @@ def _pick_evening_classics(store, today, limit):
            LEFT JOIN placement p ON p.item_id=i.id
            WHERE i.annotated=1 AND i.is_rest=0 AND i.meta_only=0 AND COALESCE(i.depth_level,'L2')!='L0'
              AND COALESCE(s.pinned,0)=0 AND c.half_life='long' AND c.value_level='high'
-             AND (p.item_id IS NULL OR (p.tier IN ('overflow','archive') AND p.run_date < ?))
+             AND (p.item_id IS NULL OR (p.tier IN ('secondary','overflow','archive') AND p.run_date < ?))
              AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
              AND COALESCE(i.event_id, i.id) NOT IN (
                  SELECT COALESCE(i2.event_id, i2.id) FROM placement p2 JOIN item i2 ON i2.id=p2.item_id WHERE p2.tier='headline'

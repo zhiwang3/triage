@@ -395,10 +395,19 @@ def test_evening_classic_fixed_slot_and_quota(store):
     assert "晚间经典" in html
 
     # 同晚 --force 重跑不得重复再占经典槽位
-    _insert_card(store, "s1", "https://e.test/cl2", "Second Classic Essay", "2026-11-21", "long", "high", 9.9)
+    id_cl2 = _insert_card(store, "s1", "https://e.test/cl2", "Second Classic Essay", "2026-11-21", "long", "high", 9.9)
     r_force = run_window(store, ann, "evening", use_samples=False, force=True, today="2026-11-26", sources=[], w=w_test)
     assert r_force["classic"] == 0
     assert len(store.q("SELECT 1 FROM placement WHERE run_date='2026-11-26' AND window='evening' AND tier='headline'")) == 5
+
+    # 前一日落在 secondary 且未给否定/已读反馈的经典长文,次日晚间可入选经典槽位
+    store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
+            (id_cl2, "2026-11-26", "evening", "secondary", 0, ""))
+    store.x("UPDATE item SET assigned=1 WHERE id=?", (id_cl2,))
+    r_next = run_window(store, ann, "evening", use_samples=False, today="2026-11-27", sources=[], w=w_test)
+    assert r_next["classic"] == 1
+    next_classic = store.q("SELECT item_id FROM placement WHERE run_date='2026-11-27' AND window='evening' AND slot_tag='classic'")
+    assert [x["item_id"] for x in next_classic] == [id_cl2]
 
 
 
