@@ -7,6 +7,7 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
 .card{background:#fff;border:1px solid #e3e3dc;border-radius:8px;padding:14px 16px;margin:12px 0}
 .tag{font-size:12px;color:#666}.row{margin:4px 0;color:#333}.meta{font-size:12px;color:#888;margin-top:6px}
 .pin{background:#1f2937;color:#fff;padding:1px 6px;border-radius:4px;font-size:11px;margin-right:4px}
+.slot{background:#e8f0fe;color:#1e40af;padding:1px 6px;border-radius:4px;font-size:11px;margin-right:4px}
 .fb{margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fb button,.fb select{border:1px solid #ccc;background:#fff;border-radius:4px;padding:3px 9px;cursor:pointer;font-size:13px}
 .fb .recorded{font-size:13px;color:#2b6b3f;background:#edf7ef;border:1px solid #b7dfc1;padding:2px 8px;border-radius:4px}
@@ -56,7 +57,7 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
 
 {% for c in heads %}
 <div class="card" data-id="{{c.id}}">
-  <div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
+  <div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{% if c.slot_badge %}<span class="slot">{{c.slot_badge}}</span>{% endif %}{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
   <h3 style="margin:4px 0">{{c.title}}</h3>
   <div class="row">{{c.conclusion}}{% if c.number_warning %} <span class="tag">⚠ 含未能在原文核实的数字，请以原文为准</span>{% endif %}</div>
   <div class="row"><b>为何值得看：</b>{{c.why}}</div>

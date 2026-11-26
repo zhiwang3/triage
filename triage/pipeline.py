@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import json
 import time
 
@@ -109,6 +110,75 @@ def _dedup_by_event(store, cands):
     return reps, merged_ids
 
 
+def _pick_evening_classics(store, today, limit):
+    """机制 ②: 从尚未上过头条的 long+high 非 L0/非置顶条目中挑出经典长文(含历史未展示或本次新入库)。"""
+    if limit <= 0:
+        return []
+    rows = store.q(
+        """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
+                  COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
+                  EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
+           FROM item i
+           JOIN card c ON c.item_id=i.id
+           JOIN source s ON s.id=i.source_id
+           LEFT JOIN placement p ON p.item_id=i.id
+           WHERE i.annotated=1 AND i.is_rest=0 AND i.meta_only=0 AND COALESCE(i.depth_level,'L2')!='L0'
+             AND COALESCE(s.pinned,0)=0 AND c.half_life='long' AND c.value_level='high'
+             AND (p.item_id IS NULL OR (p.tier IN ('overflow','archive') AND p.run_date < ?))
+             AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
+             AND COALESCE(i.event_id, i.id) NOT IN (
+                 SELECT COALESCE(i2.event_id, i2.id) FROM placement p2 JOIN item i2 ON i2.id=p2.item_id WHERE p2.tier='headline'
+             )
+           ORDER BY has_move_up DESC, c.value_score DESC, i.published_at DESC""",
+        (today,),
+    )
+    picked, seen_ev = [], set()
+    for r in rows:
+        ev = r["ev"]
+        if ev in seen_ev:
+            continue
+        seen_ev.add(ev)
+        picked.append(dict(r))
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def _pick_carryover(store, today, days, limit, exclude_events):
+    """机制 ①: 近 days 天内超配额(overflow)的中/长半衰期 high 文章自动在头条空位顺延补位。"""
+    if limit <= 0 or days <= 0:
+        return []
+    cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=int(days))).strftime("%Y-%m-%d")
+    rows = store.q(
+        """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
+                  COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
+                  EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
+           FROM placement p
+           JOIN item i ON i.id=p.item_id
+           JOIN card c ON c.item_id=i.id
+           JOIN source s ON s.id=i.source_id
+           WHERE p.tier='overflow' AND p.run_date < ? AND p.run_date >= ?
+             AND c.value_level='high' AND c.half_life IN ('medium','long')
+             AND i.is_rest=0 AND i.meta_only=0 AND COALESCE(i.depth_level,'L2')!='L0'
+             AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
+             AND COALESCE(i.event_id, i.id) NOT IN (
+                 SELECT COALESCE(i2.event_id, i2.id) FROM placement p2 JOIN item i2 ON i2.id=p2.item_id WHERE p2.tier IN ('headline','secondary')
+             )
+           ORDER BY has_move_up DESC, c.value_score DESC, i.published_at DESC""",
+        (today, cutoff),
+    )
+    picked, seen_ev = [], set(exclude_events or ())
+    for r in rows:
+        ev = r["ev"]
+        if ev in seen_ev:
+            continue
+        seen_ev.add(ev)
+        picked.append(dict(r))
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 def run_window(store, annotator, window, use_samples=False, force=False, today=None, sources=None, w=None, sim=None):
     w = w or load_weights()
     sources = sources if sources is not None else load_sources()
@@ -182,7 +252,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         "FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id WHERE i.assigned=0 AND i.is_rest=0")]
     reps, merged_ids = _dedup_by_event(store, cands)
     for mid in merged_ids:
-        store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (mid, today, window, "merged", 0))
+        store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (mid, today, window, "merged", 0, ""))
         store.x("UPDATE item SET assigned=1 WHERE id=?", (mid,))
 
     used = {r["tier"]: r["n"] for r in store.q(
@@ -190,25 +260,65 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     used_pinned = store.q(
         "SELECT COUNT(*) n FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id "
         "WHERE p.run_date=? AND p.window=? AND p.tier='headline' AND s.pinned=1", (today, window))[0]["n"]
+    used_classic = store.q(
+        "SELECT COUNT(*) n FROM placement WHERE run_date=? AND window='evening' AND tier='headline' AND COALESCE(slot_tag,'')='classic'",
+        (today,))[0]["n"] if window == "evening" else 0
+    rem_head = max(0, w["windows"][window]["headlines"] - used.get("headline", 0))
+
+    classic_heads = []
+    if window == "evening" and rem_head > 0:
+        classic_quota = max(0, min(int(w.get("evening_classic_slots", 1)) - used_classic, rem_head))
+        if classic_quota > 0:
+            classic_heads = _pick_evening_classics(store, today, classic_quota)
+            if classic_heads:
+                c_ids = {c["id"] for c in classic_heads}
+                c_evs = {c["ev"] for c in classic_heads}
+                reps = [c for c in reps if c["id"] not in c_ids and (c["event_id"] or c["id"]) not in c_evs]
+                rem_head -= len(classic_heads)
+
     w_rem = dict(w)
     w_rem["windows"] = dict(w["windows"])
-    w_rem["windows"][window] = dict(
-        w["windows"][window], headlines=max(0, w["windows"][window]["headlines"] - used.get("headline", 0)))
+    w_rem["windows"][window] = dict(w["windows"][window], headlines=rem_head)
     w_rem["secondary"] = max(0, w["secondary"] - used.get("secondary", 0))
     w_rem["max_pinned"] = max(0, w.get("max_pinned", 3) - used_pinned)
 
     heads, sec, over = scorer.select(reps, window, w_rem)
-    for tier, lst in (("headline", heads), ("secondary", sec), ("overflow", over)):
+    carry_heads = []
+    if window in ("morning", "evening") and len(heads) < rem_head and int(w.get("carryover_days", 3)) > 0:
+        exclude_evs = {c.get("ev") or c.get("event_id") or c["id"] for c in (classic_heads + heads + sec)}
+        carry_heads = _pick_carryover(store, today, int(w.get("carryover_days", 3)), rem_head - len(heads), exclude_evs)
+        if carry_heads:
+            carry_ids = {c["id"] for c in carry_heads}
+            carry_evs = {c["ev"] for c in carry_heads}
+            sec = [c for c in sec if c["id"] not in carry_ids and (c["event_id"] or c["id"]) not in carry_evs]
+            over = [c for c in over if c["id"] not in carry_ids and (c["event_id"] or c["id"]) not in carry_evs]
+
+    head_rank = used.get("headline", 0)
+    for c, tag in ([(x, "") for x in heads] + [(x, "classic") for x in classic_heads] + [(x, "carryover") for x in carry_heads]):
+        store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
+                (c["id"], today, window, "headline", head_rank, tag))
+        store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
+        head_rank += 1
+    for tier, lst in (("secondary", sec), ("overflow", over)):
         base_rank = used.get(tier, 0)
         for rank, c in enumerate(lst):
-            store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (c["id"], today, window, tier, base_rank + rank))
+            store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
+                    (c["id"], today, window, tier, base_rank + rank, ""))
             store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
     for c in reps:
         if c["value_level"] == "low" or window == "evening":
             if not store.q("SELECT 1 FROM placement WHERE item_id=?", (c["id"],)):
-                store.x("INSERT INTO placement VALUES(?,?,?,?,?)", (c["id"], today, "archive", "archive", 0))
+                store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
+                        (c["id"], today, "archive", "archive", 0, ""))
                 store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
-    report.update(headlines=len(heads), secondary=len(sec), overflow=len(over), merged=len(merged_ids))
+    report.update(
+        headlines=len(heads) + len(classic_heads) + len(carry_heads),
+        classic=len(classic_heads),
+        carryover=len(carry_heads),
+        secondary=len(sec),
+        overflow=len(over),
+        merged=len(merged_ids),
+    )
     store.purge_old_logs()
     return report
 
@@ -246,6 +356,7 @@ def submit_manual(store, annotator, url, title="", text="", window="morning", to
     _apply_multi_source_bonus(store, [iid], w)
     c = store.q("SELECT c.value_level FROM card c WHERE c.item_id=?", (iid,))[0]
     tier = "headline" if c["value_level"] == "high" else ("secondary" if c["value_level"] == "mid" else "archive")
-    store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (iid, today, window if tier != "archive" else "archive", tier, 0))
+    store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
+            (iid, today, window if tier != "archive" else "archive", tier, 0, ""))
     store.x("UPDATE item SET assigned=1 WHERE id=?", (iid,))
     return {"ok": True, "item_id": iid, "tier": tier, "value_level": c["value_level"]}

@@ -119,6 +119,7 @@ def create_app(store=None, weights=None, annotator=None):
                 d["tier_reason"] = TIER_REASON.get(d.get("tier"), d.get("tier") or "")
                 if (d.get("meta_only") or dl == "L0") and d.get("tier") in ("secondary", "overflow", "archive"):
                     d["tier_reason"] += "（仅标题/简介默认不进头条）"
+            d["slot_badge"] = {"classic": "晚间经典", "carryover": "3天顺延补位"}.get(d.get("slot_tag") or "", "")
             out.append(d)
         return out
 
@@ -127,14 +128,14 @@ def create_app(store=None, weights=None, annotator=None):
             rows = store.q(
                 """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.annotated,
                           i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
-                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
+                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,COALESCE(p.slot_tag,'') slot_tag,c.* FROM placement p
                    JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE p.run_date=? AND p.tier=? ORDER BY s.pinned DESC, c.value_score DESC, p.rank""", (date, tier))
         else:
             rows = store.q(
                 """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.annotated,
                           i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
-                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
+                          s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,COALESCE(p.slot_tag,'') slot_tag,c.* FROM placement p
                    JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE p.run_date=? AND p.window=? AND p.tier=? ORDER BY p.rank""", (date, window, tier))
         return enrich(rows)

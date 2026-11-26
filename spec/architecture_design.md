@@ -80,7 +80,10 @@ flowchart LR
    - **L0 封顶与准入**：`L0` 最高仅给 `mid`；`meta_only`（视频/播客）或 `L0` 且未设 `pinned: true` 时默认不进头条。
    - **置顶约束**：`pinned: true` 上限 3 个、计入当日窗口头条配额，但在 `report.py` 中不计入 AI 判断一致率。
    - **对外去负分**：`scorer.display_score()` 将原始分与等级映射为 `0–100` 正整数（`low` 5–45、`mid` 50–74、`high` 75–99）。
-4. **窗口增量分配**：`--force` 重跑同一天同一窗口时，先读取当日该窗口已占用配额再追加写入，不再清空调度表，避免产生孤立条目。
+4. **窗口增量分配、顺延补位与晚间经典槽**：
+   - `--force` 重跑同一天同一窗口时，先读取当日该窗口已占用配额再追加写入，不再清空调度表，避免产生孤立条目。
+   - **3 天顺延补位（`carryover_days: 3`）**：中/长半衰期 `high`（非 L0/非仅标题且无否定反馈）的超配额文章，次日早/晚窗口在优先排完当天新内容后，若头条仍有空位则自动补位并标注 `slot_tag='carryover'`。
+   - **晚间经典固定 1 席（`evening_classic_slots: 1`）**：晚间 5 个头条配额内划出 1 席给尚未展示过的 `long + high` 经典文章并标注 `slot_tag='classic'`（无合适候选则自动让回常规内容）。
 
 ---
 
@@ -91,7 +94,7 @@ flowchart LR
 | `source` | `id, name, status, primary_domain, is_primary` | 新增 `purpose`、`kind(text/video/podcast)`、`is_rest`、`pinned` |
 | `item` | `id, source_id, url(UNIQUE), title, published_at, fetched_at, summary_text, content_hash, read_minutes, annotated, assigned` | 新增 `kind`、`meta_only`、`is_rest`、`event_id`、`depth_level(L0/L1/L2)`、`depth_reason`、`ai_status(pending/ok/failed)`、`ai_error` |
 | `card` | `item_id(PK), domain, is_action, is_fact, half_life, value_score, value_level, conclusion, why, implication, numbers_json, number_warning, structural, emotional, offline` | 新增 `model_name`、`prompt_version`、`relevance`、`depth` |
-| `placement` | `item_id(PK), run_date, window, tier, rank` | `tier` 取值：`headline / secondary / overflow / archive / merged` |
+| `placement` | `item_id(PK), run_date, window, tier, rank, slot_tag` | `tier` 取值：`headline / secondary / overflow / archive / merged`；新增 `slot_tag`（`'' / classic / carryover`） |
 | `fetch_log` | `id, source_id, run_at, run_date, ok, error, n_items` | 记录每次采集成功/失败与原因，首页与报告可见 |
 | `feedback` | `id, item_id, kind, reason, ts` | 新增 `revoked` 支持软撤销保留历史；同一条目取最新未撤销反馈 |
 | `usage_log` | `id, event, window, item_id, ts` | 记录点击与使用事件，`purge_old_logs(365)` 自动清理过期日志 |

@@ -17,3 +17,5 @@ max_age_days: 30
 per_source_limit: 8
 max_annotate_per_run: 12
 annotate_delay: 4.5
+carryover_days: 3            # 中/长半衰期 high 超配额保留天数
+evening_classic_slots: 1     # 晚间 5 个头条配额中预留给未读经典长文的席位

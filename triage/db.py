@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS card(
   numbers_json TEXT, number_warning INT DEFAULT 0, structural INT, emotional INT, offline INT DEFAULT 0,
   model_name TEXT DEFAULT '', prompt_version TEXT DEFAULT '', relevance INT DEFAULT 3, depth INT DEFAULT 3);
 CREATE TABLE IF NOT EXISTS placement(
-  item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT);
+  item_id INTEGER PRIMARY KEY, run_date TEXT, window TEXT, tier TEXT, rank INT, slot_tag TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS fetch_log(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, run_at TEXT, run_date TEXT, ok INT, error TEXT, n_items INT);
 CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INT, kind TEXT, reason TEXT, ts TEXT, revoked INT DEFAULT 0);
 CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
@@ -49,6 +49,9 @@ MIGRATIONS = {
     ],
     "feedback": [
         ("revoked", "INT DEFAULT 0"),
+    ],
+    "placement": [
+        ("slot_tag", "TEXT DEFAULT ''"),
     ],
 }
 

@@ -335,5 +335,71 @@ def test_force_appends_without_overwriting_headlines(store):
     assert r2["headlines"] + len(first_heads) == len(after_heads)
 
 
+def _insert_card(store, sid, url, title, pub_date, half_life, value_level, score, depth_level="L2", meta_only=0, pinned=0):
+    iid = store.add_item(sid, url, title, pub_date, "long body text " * 25, f"h_{url}", 3, kind="text", meta_only=bool(meta_only), depth_level=depth_level)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 5, 1, 1, half_life, score, value_level, "c", "w", "i", "[]", 0, 1, 0, 1, 5, 5))
+    store.x("UPDATE item SET annotated=1, ai_status='ok' WHERE id=?", (iid,))
+    return iid
+
+
+def test_carryover_med_long_high_within_3_days(store):
+    ann = OfflineAnnotator()
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 5, "is_primary": True, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    id_med = _insert_card(store, "s1", "https://e.test/c_med", "Med High Overflow", "2026-11-24", "medium", "high", 8.0)
+    id_short = _insert_card(store, "s1", "https://e.test/c_short", "Short High Overflow", "2026-11-24", "short", "high", 9.0)
+    id_neg = _insert_card(store, "s1", "https://e.test/c_neg", "Rejected Overflow", "2026-11-24", "long", "high", 9.5)
+    id_old = _insert_card(store, "s1", "https://e.test/c_old", "Too Old Overflow", "2026-11-18", "long", "high", 9.8)
+    store.add_feedback(id_neg, "not_needed", "不感兴趣")
+    for iid, rdate in ((id_med, "2026-11-24"), (id_short, "2026-11-24"), (id_neg, "2026-11-24"), (id_old, "2026-11-18")):
+        store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (iid, rdate, "morning", "overflow", 0, ""))
+        store.x("UPDATE item SET assigned=1 WHERE id=?", (iid,))
+
+    # 当天有 1 条新内容时: 新内容优先,剩余头条空位由 3 天内的 medium+high 补位;short / 被拒 / 过期 不得补位
+    id_fresh = _insert_card(store, "s1", "https://e.test/c_fresh", "Fresh Article", "2026-11-26", "short", "high", 6.5)
+    w_test = dict(W, carryover_days=3, evening_classic_slots=1)
+    r = run_window(store, ann, "morning", use_samples=False, today="2026-11-26", sources=[], w=w_test)
+    assert r["headlines"] == 2 and r["carryover"] == 1
+    rows = store.q("SELECT item_id, slot_tag FROM placement WHERE run_date='2026-11-26' AND window='morning' AND tier='headline' ORDER BY rank")
+    assert [(x["item_id"], x["slot_tag"]) for x in rows] == [(id_fresh, ""), (id_med, "carryover")]
+
+    # 若今日头条配额已满,不得顺延挤占
+    w_full = dict(W, carryover_days=3, windows=dict(W["windows"], morning=dict(W["windows"]["morning"], headlines=1)))
+    id_med2 = _insert_card(store, "s1", "https://e.test/c_med2", "Another Med Overflow", "2026-11-25", "long", "high", 9.0)
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (id_med2, "2026-11-25", "morning", "overflow", 0, ""))
+    store.x("UPDATE item SET assigned=1 WHERE id=?", (id_med2,))
+    _insert_card(store, "s1", "https://e.test/c_fresh2", "Fresh Occupies Slot", "2026-11-27", "short", "high", 6.0)
+    r2 = run_window(store, ann, "morning", use_samples=False, today="2026-11-27", sources=[], w=w_full)
+    assert r2["headlines"] == 1 and r2["carryover"] == 0
+
+
+def test_evening_classic_fixed_slot_and_quota(store):
+    ann = OfflineAnnotator()
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 5, "is_primary": True, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    id_classic = _insert_card(store, "s1", "https://e.test/cl1", "Historical Classic Essay", "2026-11-20", "long", "high", 9.2)
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (id_classic, "2026-11-20", "archive", "archive", 0, ""))
+    store.x("UPDATE item SET assigned=1 WHERE id=?", (id_classic,))
+    # 当晚 6 条高分短半衰期新内容竞争晚间 5 个头条席位 -> 总数严格保持 5 (4常规 + 1经典)
+    for k in range(6):
+        _insert_card(store, "s1", f"https://e.test/ev_{k}", f"Fresh Short {k}", "2026-11-26", "short", "high", 7.0 + k * 0.1)
+
+    w_test = dict(W, carryover_days=3, evening_classic_slots=1)
+    r = run_window(store, ann, "evening", use_samples=False, today="2026-11-26", sources=[], w=w_test)
+    assert r["headlines"] == 5 and r["classic"] == 1
+    placed = store.q("SELECT item_id, slot_tag FROM placement WHERE run_date='2026-11-26' AND window='evening' AND tier='headline' ORDER BY rank")
+    assert len(placed) == 5
+    assert (id_classic, "classic") in [(x["item_id"], x["slot_tag"]) for x in placed]
+
+    # 页面渲染显示“晚间经典”标识
+    html = TestClient(create_app(store, w_test, annotator=ann)).get("/?window=evening&date=2026-11-26").text
+    assert "晚间经典" in html
+
+    # 同晚 --force 重跑不得重复再占经典槽位
+    _insert_card(store, "s1", "https://e.test/cl2", "Second Classic Essay", "2026-11-21", "long", "high", 9.9)
+    r_force = run_window(store, ann, "evening", use_samples=False, force=True, today="2026-11-26", sources=[], w=w_test)
+    assert r_force["classic"] == 0
+    assert len(store.q("SELECT 1 FROM placement WHERE run_date='2026-11-26' AND window='evening' AND tier='headline'")) == 5
+
+
 
 
