@@ -7,8 +7,8 @@
 - **项目名称**：个人信息分诊助手（Personal Information Triage Assistant）
 - **一句话目标**：以注意力保护为核心，将公开信息源按领域、性质、半衰期和价值分级，在固定窗口以“结论+理由”卡片交付，不替用户做决策。
 - **主要用户**：单一用户（本人 / PM）
-- **当前阶段**：Phase 2.6 已落地并验证（已完成 Phase 1 最小闭环 + Phase 2 多源扩源/事件合并/休息区/手动转发/来源评估 + Phase 2.5 历史淘汰区/软撤销/动态基准测试 + Phase 2.6 获取深度 L0–L2/0–100 展示分/动态 Few-Shot），待进入 Phase 3（低频动态调权与周度校准）。
-- **当前阶段验收依据**：[ideas.md](file:///e:/Antigravity/learn/spec/ideas.md)、[phase2_spec.md](file:///e:/Antigravity/learn/spec/archive/phase2_spec.md)
+- **当前阶段**：**`v0.2.0` 正式封版冻结观察期**（已完成 Phase 1–2.6 + 顺延/晚间经典 + R8 反馈精简 + YouTube Tier 1 软字幕 + 12k 采样 + 已知 URL 跳抓）。冻结期内只用不改，攒够 3–5 天稳态数据后召开 Phase 3 评审（先拍板 `011` 评分重构与 `012` 领域方案）。
+- **当前阶段验收依据**：[v0.2_review.md](file:///e:/Antigravity/learn/spec/archive/v0.2_review.md)、[ideas.md](file:///e:/Antigravity/learn/spec/ideas.md)
 
 ## 2. 正式文档路径（Source of Truth）
 
@@ -21,14 +21,14 @@
 | Ideas & Roadmap | `spec/ideas.md` | 唯一活跃三区想法池与迭代路线 |
 | Lessons Learned | `spec/lessons_learned.md` | 踩坑日志与可复用规则沉淀 |
 | Idea Management Skill | `.agent/skills/product-idea-management/SKILL.md` | 轻量级想法管理规范（唯一现行真源） |
-| Historical Archive | `spec/archive/` | 只读历史归档（`phase1_spec.md`、`phase2_spec.md`、`ideas_new.md`） |
+| Historical Archive | `spec/archive/` | 只读历史归档（`phase1_spec.md`、`phase2_spec.md`、`ideas_new.md`、`v0.2_review.md`） |
 
 ## 3. 代码仓库与验证方式
 
 - **仓库根目录**：`.`（`e:\Antigravity\learn`）
 - **应用入口**：`triage/`（CLI `.\.venv\Scripts\python -m triage ...`；Web `.\.venv\Scripts\python -m triage serve`）
 - **配置文件**：`config/sources.yaml`（信息源清单）、`config/weights.yaml`（权重、配额与限速）
-- **单元测试命令**：`.\.venv\Scripts\python -m pytest -q`（当前 24 passed）
+- **单元测试命令**：`.\.venv\Scripts\python -m pytest -q`（当前 30 passed）
 - **黄金集回归命令**：`.\.venv\Scripts\python -m triage benchmark --hard-only`
 - **数据与报告存储**：`data/triage.db`（本地 SQLite）、`data/reports/`（`report`/`eval`/`benchmark` 生成报告），均不进 Git
 

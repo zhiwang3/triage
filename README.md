@@ -78,3 +78,18 @@
 - **多模型对比评测**：`.\.venv\Scripts\python -m triage eval --models gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest --limit 8`（支持任意 OpenAI 兼容模型，配置 `OPENAI_API_KEY` + `OPENAI_BASE_URL` 后传 `openai:deepseek-chat` 等）
 - **导出个人阅读与反馈日志**：`.\.venv\Scripts\python -m triage export`
 - **一键清除个人阅读日志与反馈**：`.\.venv\Scripts\python -m triage clear-personal`
+
+---
+
+## 5. 日常零摩擦使用（Windows 快捷脚本）
+
+- **一键启动并打开网页**：直接双击 `scripts/open_triage.bat`（若 `8765` 端口未启动则最小化拉起服务端，随后自动打开浏览器）。
+- **注册每日定时自动分诊**（默认早 `07:00` / 晚 `20:30`，运行日志存至 `data/reports/task_*.log`）：
+```powershell
+.\scripts\setup_windows_tasks.ps1
+```
+如需修改时间或卸载定时任务：
+```powershell
+.\scripts\setup_windows_tasks.ps1 -MorningTime "07:15" -EveningTime "20:30"
+.\scripts\setup_windows_tasks.ps1 -Remove
+```
