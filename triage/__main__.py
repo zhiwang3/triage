@@ -46,7 +46,9 @@ def main():
     elif a.cmd == "report":
         from . import report as report_mod
         md = report_mod.render(report_mod.build(store))
-        out = DATA_DIR / f"source_report_{time.strftime('%Y%m%d')}.md"
+        reports_dir = DATA_DIR / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        out = reports_dir / f"source_report_{time.strftime('%Y%m%d')}.md"
         out.write_text(md, encoding="utf-8")
         print(md)
         print(f"已保存至: {out}")
@@ -54,7 +56,9 @@ def main():
         from . import eval as eval_mod
         specs = [x.strip() for x in a.models.split(",") if x.strip()]
         md = eval_mod.render_eval(eval_mod.run_eval(store, specs, limit=a.limit))
-        out = DATA_DIR / f"model_eval_{time.strftime('%Y%m%d')}.md"
+        reports_dir = DATA_DIR / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        out = reports_dir / f"model_eval_{time.strftime('%Y%m%d')}.md"
         out.write_text(md, encoding="utf-8")
         print(md)
         print(f"已保存至: {out}")
@@ -65,7 +69,9 @@ def main():
             items = [x for x in items if x["fk"] in report_mod.POS or x.get("lv") == "high"]
         res = bm_mod.run_benchmark(items, model_spec=a.model, delay=a.delay)
         md = bm_mod.render_benchmark(res)
-        out = DATA_DIR / f"benchmark_{time.strftime('%Y%m%d_%H%M')}.md"
+        reports_dir = DATA_DIR / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        out = reports_dir / f"benchmark_{time.strftime('%Y%m%d_%H%M')}.md"
         out.write_text(md, encoding="utf-8")
         print(md)
         print(f"已保存至: {out}")

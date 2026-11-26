@@ -64,7 +64,7 @@
 - [x] ~~**R20 卡片精简与动态 Few-Shot**：合并重复“原文：”为“关键数据原句”区块；自动抽取近期有效正负反馈作为 Few-Shot 记忆喂给 Prompt（v3.1）。~~
 - [x] ~~**002 L0 无简介视频反馈隔离与巫师财经置顶**：`build_few_shot` 仅抽取纯文本非 L0 反馈；暂不对无简介视频做调权（拒绝用热度替代评分）；巫师财经已设 `pinned: true`。~~
 - [x] ~~**006 开发过程复盘与 pstack 对比**：已沉淀至 [lessons_learned.md](file:///e:/Antigravity/learn/spec/lessons_learned.md)。~~
-- [x] ~~**007 消除流程记忆负担**：已启用精简版规范 [SKILL_LITE.md](file:///e:/Antigravity/learn/spec/ideas/SKILL_LITE.md)（每次末尾由 AI 推荐下 1–2 步选择题）。~~
+- [x] ~~**007 消除流程记忆负担**：已启用精简版规范 [SKILL.md](file:///e:/Antigravity/learn/.agent/skills/product-idea-management/SKILL.md)（每次末尾由 AI 推荐下 1–2 步选择题）。~~
 
 ### 拆出的三个独立新系统 TODO（本系统只留轻量单向接口）
 1. **个人知识库**（收藏、笔记、艾宾浩斯复习、内化归档、分享输出）：本系统仅预留“收藏”导出格式；启动前先评估 Obsidian/Logseq 等现成工具。

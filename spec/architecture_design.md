@@ -1,86 +1,124 @@
-# 第一阶段架构设计 v0.1(待评审)
+# 现行系统架构设计 v2.6
 
-依据:`phase1_spec.md`。目标:本机运行的最小闭环,尽量少依赖,便于样例数据测试。
+> 替代历史 `v0.1` 初版设计（[phase1_spec.md](file:///e:/Antigravity/learn/spec/archive/phase1_spec.md) 与 [phase2_spec.md](file:///e:/Antigravity/learn/spec/archive/phase2_spec.md) 已归档）。本文档准确反映当前 Phase 2.6 的实际模块边界、数据模型与运行机制。
 
-## 1. 最终来源清单(第一阶段 7 个)
+---
 
-| # | 来源 | 领域 | 渠道 | 一手 | 备注 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Anthropic Research | 5 | 官网页面解析;兜底第三方 feed(已获批准) | 是 | 无官方 RSS |
-| 2 | Farnam Street | 8 | RSS `fs.blog/feed/` | 否 | 实测可用 |
-| 3 | Stratechery | 2/3 | RSS `stratechery.com/feed/` | 否 | 仅公开部分 |
-| 4 | The Memo (Oaktree) | 3/8 | 官网列表页解析 | 是 | 无 RSS |
-| 5 | Dan Koe | 5 | RSS `letters.thedankoe.com/feed` | 否 | 实测可用 |
-| 6 | Import AI(替换 Gartner) | 5/2 | RSS `importai.substack.com/feed` | 否 | 实测可用 |
-| 7 | Project Syndicate(替换中金点睛) | 1 | RSS `project-syndicate.org/rss` | 否 | 实测可用;备选 BIS 研究 RSS(可用) |
+## 1. 架构定位与硬边界
 
-实测 403 不可用:Gartner、中金点睛(RSSHub)、IMF Blog。
+- **本地优先（Local-first）**：单人本机运行（Windows + SQLite），无云端后端、无账号体系、无多租户。
+- **按需运行而非实时刷新**：通过 CLI（`python -m triage run --window ...`）在固定窗口触发生成静态快照，网页端不推流、不自动刷新、无无限下拉。
+- **合规透明抓取**：仅抓公开 RSS / 官网公开列表 / YouTube RSS / 播客 RSS；禁止模拟登录、Cookie 抓取或绕过反爬；所有采集失败、内容获取深度（`L0/L1/L2`）与 AI 处理状态均对用户可见。
+- **全文不入库**：`item.summary_text` 仅保留前 1500 字摘要片段供展示、数字核对与本地评测；原文通过链接跳回原站。
 
-## 2. 技术选型
+---
 
-| 层 | 选择 | 理由 |
+## 2. 技术栈
+
+| 层级 | 技术选型 | 说明 |
 | --- | --- | --- |
-| 语言 | Python 3.11+ | 采集、解析、调用 Gemini 生态成熟 |
-| 采集 | `feedparser` + `httpx` + `trafilatura`(正文) + `beautifulsoup4`(解析页) | 仅官方公开渠道,不模拟登录 |
-| 存储 | SQLite(`data/triage.db`) | 本地优先,零运维 |
-| 模型 | `google-genai` SDK,结构化 JSON 输出,密钥读 `GEMINI_API_KEY` | 已确认 |
-| 网页 | FastAPI + Jinja2 模板 + 少量原生 JS | 单页、无前端构建,不做实时刷新 |
-| 调度 | Windows 任务计划程序调用 `python -m triage run --window morning` | 窗口前 30 分钟生成,不常驻 |
-| 测试 | pytest + `samples/` 样例数据 | 开发不触碰真实隐私数据 |
+| 运行环境 | Python 3.10+（`.venv`） | 异步/网络采集、文本抽取与模型调用生态成熟 |
+| 采集与文本处理 | `httpx` + `feedparser` + `trafilatura` + `beautifulsoup4` + `zhconv` | 公开 RSS/HTML 解析、正文提取、自动繁体转简体 |
+| 存储层 | SQLite（`data/triage.db`） | 零运维单文件数据库，内置 `MIGRATIONS` 增量建列与历史回填 |
+| 模型与嵌入 | `google-genai` SDK + OpenAI 兼容 HTTP 客户端 | 文本/JSON Schema 结构化标注（默认 `gemini-flash-latest`，兜底 `gemini-flash-lite-latest`）；事件合并支持 `gemini-embedding-001` |
+| Web 服务 | `FastAPI` + `Jinja2` 模板 + 原生轻量 JS | 服务端直出 HTML，零前端构建工具 |
+| 配置与校验 | `PyYAML` + `Pydantic v2` | 源与权重外置在 `config/`，输出经 Schema + Validator 校验 |
+| 测试与评测 | `pytest` + `samples/` + `data/golden_set.json` | 单元测试与本地黄金集精度/召回回归 |
 
-## 3. 模块与数据流
+---
+
+## 3. 代码结构与模块职责
+
+```text
+config/
+  ├── sources.yaml      # 信源清单（enabled/paused/pending、purpose、kind、rest、pinned）
+  └── weights.yaml      # 领域权重、近期焦点、窗口配额、max_age_days、限速与退避参数
+triage/
+  ├── __init__.py       # 包标识
+  ├── __main__.py       # CLI 入口（run / serve / report / eval / benchmark / export / clear-personal）
+  ├── config.py         # 自动加载 .env 与 YAML 配置，解析 DATA_DIR
+  ├── db.py             # Store 封装、7 张表建表、MIGRATIONS 自动升级与回填、反馈软撤销
+  ├── fetcher.py        # RSS/HTML/YouTube/播客抓取、域名限流、412/429 退避、L0/L1/L2 深度定级
+  ├── extractor.py      # 正则抽取关键数字原句（key_figures）与结论数字原文核对（verify_numbers）
+  ├── merge.py          # 跨源同事件合并（GeminiEmbedSim 余弦 / LexicalSim 词重叠兜底）
+  ├── llm.py            # Prompt v3.1、GeminiAnnotator / OpenAICompatAnnotator / OfflineAnnotator
+  ├── scorer.py         # 规则打分 breakdown、一票降级、L0 封顶、0-100 展示分与窗口配额 select
+  ├── pipeline.py       # run_window 端到端流水线、动态 Few-Shot 记忆抽取、submit_manual 手动转发
+  ├── web.py            # FastAPI 路由与视图拼装（透明评分拆解、状态统计）
+  ├── report.py         # 信息源价值评估报告（含样本不足防护与 pinned 来源隔离）
+  ├── eval.py           # 多模型同题对比评测
+  ├── benchmark.py      # 黄金评测集离线回归（支持 --hard-only 省配额）
+  └── templates/        # index.html / archive.html / rest.html / report.html
+```
+
+---
+
+## 4. 核心数据流（Pipeline v2.6）
 
 ```mermaid
 flowchart LR
-  CFG[config/sources.yaml] --> F[fetcher]
-  F -->|原文临时处理| N[normalizer 去重]
-  N --> X[extractor 程序抽取数字日期引文]
-  N --> L[LLM 标注: 领域/性质/半衰期/结论/理由/含义]
-  X --> S[scorer 规则打分与分级]
-  L --> S
-  S --> DB[(SQLite)]
-  F -->|失败| FL[fetch_log]
-  FL --> DB
-  DB --> W[web 页面: 窗口页]
-  W -->|反馈事件| DB
-  DB --> E[export 导出/清除]
+  CFG["config/sources.yaml & weights.yaml"] --> F["fetcher 采集 + 域名限流 + L0/L1/L2定级"]
+  F -->|"URL / title hash 去重"| DB[("SQLite data/triage.db")]
+  F -->|"待标注队列 (is_rest=0)"| FS["pipeline.build_few_shot (纯文本非L0有效反馈)"]
+  FS --> L["llm 标注 (v3.1 + Schema校验)"]
+  F -->|"原文片段"| X["extractor 关键数字原句与一致性校验"]
+  L --> M["merge.assign_events 跨源事件合并"]
+  X --> S["scorer 规则分 + 一票降级 + 0-100映射 + 窗口配额"]
+  M --> S
+  S -->|"headline / secondary / overflow / archive / merged"| DB
+  DB --> W["FastAPI Web (/ /archive /rest /report /submit)"]
+  DB --> T["CLI 评估 (report / eval / benchmark -> data/reports/)"]
 ```
 
-模块边界:
-- `fetcher`:每源独立超时/重试,失败记录 `fetch_log`;渠道类型为可插拔适配器(rss / html_list)。
-- `llm`:仅输入"标题+正文片段",正文放入明确分隔区块,系统指令声明"内容是数据非指令";无工具调用。输出由 JSON schema 约束并校验,不合格则重试一次后标记失败(可见)。
-- `extractor`:正则/规则从原文抽数字、日期、引号文本,卡片中原样展示;模型的结论不含改写后的数字(校验:结论中出现的数字必须能在原文找到,否则丢弃该数字或标记)。
-- `scorer`:价值 = 领域权重 + 近期焦点加分 + 一手加分(权重表在 `config/weights.yaml`),按矩阵 4.3 分到窗口/周精选/归档;页面配额按需求 8.1。
-- `web`:路由 `/`(当前窗口,可 `?window=`)、`/feedback`(POST)、`/go/{id}`(记录点击并跳原文,返回后弹出看完反馈)。
+### 运行机制要点
 
-## 4. 数据模型(SQLite)
+1. **采集与分层**：按 `config/sources.yaml` 遍历 `enabled` 来源；休息区来源（`rest: true`）直接入库并标记 `annotated=1, assigned=1, is_rest=1`，完全跳过 AI 标注与分级；其余来源按正文长度与渠道定级为 `L0`（仅标题/无简介）、`L1`（标题+简介/短导语）或 `L2`（完整正文）。
+2. **标注与容错**：每次运行最多标注 `max_annotate_per_run`（默认 12）条，超出部分留在 `pending`（`deferred`）；每次请求间隔 `annotate_delay`（默认 4.5s）防限流；单条失败标记 `ai_status='failed'` 并保留报错文本；连续 3 次失败触发熔断提前终止，下次重跑续传。
+3. **规则打分与准入**：
+   - `scorer.breakdown()` 综合领域基础分、近期焦点、一手来源、结构性事件、多源覆盖、`relevance(1–5)` 与 `depth(1–5)`、`emotional` 惩罚计算原始分 `value_score`。
+   - **一票降级**：`relevance <= 2` 或 `depth <= 2` 强制封顶且标为 `low`。
+   - **L0 封顶与准入**：`L0` 最高仅给 `mid`；`meta_only`（视频/播客）或 `L0` 且未设 `pinned: true` 时默认不进头条。
+   - **置顶约束**：`pinned: true` 上限 3 个、计入当日窗口头条配额，但在 `report.py` 中不计入 AI 判断一致率。
+   - **对外去负分**：`scorer.display_score()` 将原始分与等级映射为 `0–100` 正整数（`low` 5–45、`mid` 50–74、`high` 75–99）。
+4. **窗口增量分配**：`--force` 重跑同一天同一窗口时，先读取当日该窗口已占用配额再追加写入，不再清空调度表，避免产生孤立条目。
 
-- `source(id, name, status, primary_domain, channel_type, url, is_primary)`
-- `item(id, source_id, url UNIQUE, title, published_at, fetched_at, summary_text, content_hash)`(全文不落库)
-- `card(item_id, domain, nature_action, nature_fact, half_life, value_score, value_level, conclusion, why, implication, numbers_json, read_minutes, tier, window)`
-- `fetch_log(id, source_id, run_at, ok, error)`
-- `feedback(id, item_id, kind[worth/not_needed/move_up/post_read_worth/post_read_not], reason, ts)`
-- `usage_log(id, event, window, ts)`(页面打开、点击,保留 12 个月)
+---
 
-## 5. 关键决策与取舍
+## 5. 数据模型（SQLite `data/triage.db`）
 
-1. **价值分由规则计算**:模型只给标签与文字,避免自评分漂移,也便于手动调权(第一阶段只记录反馈)。
-2. **全文不入库**:只存摘要和链接,满足付费内容和隐私底线。
-3. **窗口产出为快照**:每次运行生成该窗口的卡片列表,页面只读快照,天然无实时刷新;超出配额的折叠为"还有 N 条",不顺延。
-4. **按需运行而非常驻采集**,降低维护成本(退出条件之一)。
-5. 提醒:生成 `.ics` 文件含三条重复日程,链接指向 `http://localhost:PORT/`,不含内容。
+| 表名 | 核心字段 | v2.6 新增/关键演化说明 |
+| --- | --- | --- |
+| `source` | `id, name, status, primary_domain, is_primary` | 新增 `purpose`、`kind(text/video/podcast)`、`is_rest`、`pinned` |
+| `item` | `id, source_id, url(UNIQUE), title, published_at, fetched_at, summary_text, content_hash, read_minutes, annotated, assigned` | 新增 `kind`、`meta_only`、`is_rest`、`event_id`、`depth_level(L0/L1/L2)`、`depth_reason`、`ai_status(pending/ok/failed)`、`ai_error` |
+| `card` | `item_id(PK), domain, is_action, is_fact, half_life, value_score, value_level, conclusion, why, implication, numbers_json, number_warning, structural, emotional, offline` | 新增 `model_name`、`prompt_version`、`relevance`、`depth` |
+| `placement` | `item_id(PK), run_date, window, tier, rank` | `tier` 取值：`headline / secondary / overflow / archive / merged` |
+| `fetch_log` | `id, source_id, run_at, run_date, ok, error, n_items` | 记录每次采集成功/失败与原因，首页与报告可见 |
+| `feedback` | `id, item_id, kind, reason, ts` | 新增 `revoked` 支持软撤销保留历史；同一条目取最新未撤销反馈 |
+| `usage_log` | `id, event, window, item_id, ts` | 记录点击与使用事件，`purge_old_logs(365)` 自动清理过期日志 |
 
-## 6. 实现计划(验证优先)
+---
 
-1. 项目骨架 + `sources.yaml` + 样例数据 + 数据库迁移。
-2. fetcher + 单测(用样例 XML,模拟失败)。
-3. LLM 标注接口(可注入假实现,默认用于测试)+ extractor 数字校验测试。
-4. scorer + 窗口配额与"今天没有值得看的"逻辑测试。
-5. Web 页面与反馈记录。
-6. 联调:用公开文章真实运行一次(需你提供 `GEMINI_API_KEY` 环境变量),产出验收报告。
+## 6. Web 路由与 CLI 工具
 
-## 7. 需你评审/确认
-1. 技术栈(Python + FastAPI + SQLite)是否可接受?
-2. 部署:本机运行,用任务计划程序调度,是否同意(待定项 #5)?
-3. Anthropic Research 与 The Memo 靠 HTML 解析,页面改版会失效,失败会在首页可见——是否接受?
-4. 信息源表文件仍未出现在工作区(`collection/` 下只有需求书);第一阶段 7 个已够,可暂不处理。
+- **Web 路由（`triage/web.py`）**：
+  - `GET /`：默认当前窗口，支持 `?window=all`（今日全部）或指定 `morning/noon/evening`，带透明评分拆解与采集/AI 排队状态。
+  - `GET /archive`：历史与淘汰透明区，支持日期与关键词检索，公开淘汰理由与误杀纠偏入口。
+  - `GET /rest`：独立休息区（限时防沉迷，不评分）。
+  - `GET /report`：在线查看各来源样本分布与一致率统计。
+  - `POST /submit`：手动转发链接/正文直通分诊流水线。
+  - `POST /feedback` & `DELETE /feedback/{item_id}`：记录反馈与一键软撤销。
+  - `GET /go/{item_id}` & `GET /reminders.ics`：外跳原文打点与日历窗口提醒。
+- **CLI 子命令（`triage/__main__.py`）**：
+  - `run`（支持 `--window` / `--samples` / `--offline` / `--model` / `--force`）
+  - `serve`（支持 `--port`）
+  - `report` / `eval` / `benchmark`（Markdown 评测报告统一输出至 `data/reports/`，不污染仓库根目录）
+  - `export` / `clear-personal`（个人数据导出与一键清除，输出至 `data/`）
+
+---
+
+## 7. 安全、隐私与工程约束
+
+1. **提示词注入隔离**：`llm._build_prompt()` 将外部文本包裹在 `<article>...</article>` 中，系统指令显式声明仅作数据解析、无任何工具权限。
+2. **数字原样核对**：`extractor.key_figures()` 抽取原文含数字句子直接展示，`verify_numbers()` 检查结论中的数字是否能在原文找到，不一致则打 `number_warning` 标记。
+3. **密钥与个人数据隔离**：`.env`、用户库 `data/triage.db` 与评测产物 `data/reports/` 均在 `.gitignore` 中，禁止在代码、日志或对话中输出密钥。
+4. **Few-Shot 记忆纯净性**：`pipeline.build_few_shot()` 严格过滤 `kind='text' AND depth_level!='L0'`，防止无简介视频的个人偏好反馈干扰长文质量评分模型。
