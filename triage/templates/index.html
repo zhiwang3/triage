@@ -58,7 +58,8 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
 
 {% for c in heads %}
 <div class="card" data-id="{{c.id}}">
-  <div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{% if c.slot_badge %}<span class="slot">{{c.slot_badge}}</span>{% endif %}{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
+  {% set meta_tags = [c.kind_name, c.depth_badge]|select|list %}
+  {% if c.pinned or c.slot_badge or meta_tags %}<div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{% if c.slot_badge %}<span class="slot">{{c.slot_badge}}</span>{% endif %}{{ meta_tags|join(' · ') }}</div>{% endif %}
   <h3 style="margin:4px 0">{{c.title}}</h3>
   <div class="row">{{c.conclusion}}{% if c.number_warning %} <span class="tag">⚠ 含未能在原文核实的数字，请以原文为准</span>{% endif %}</div>
   <div class="row"><b>为何值得看：</b>{{c.why}}</div>
@@ -66,6 +67,7 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
   {% if c.numbers %}<div class="num"><div class="tag">关键数据原句</div>{% for n in c.numbers[:3] %}<div>· {{n}}</div>{% endfor %}</div>{% endif %}
   <div class="meta">{{c.sname}}{{' · 一手' if c.is_primary}}{% if c.n_sources > 1 %} · 另有 {{c.n_sources - 1}} 个来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文</a></div>
   <details class="srcs"><summary>推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）{% if c.event_items %} · 查看全部 {{c.event_items|length}} 个原条目{% endif %}</summary>
+    <div class="tag">{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}</div>
     <div>{{c.score_parts}}</div>
     {% if c.event_items %}<ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>{% endif %}
   </details>
