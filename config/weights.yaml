@@ -13,6 +13,7 @@ windows:
 secondary: 10
 rest_budget_minutes: 30
 rest_limit: 10
-max_age_days: 7
-per_source_limit: 5
+max_age_days: 30
+per_source_limit: 8
 max_annotate_per_run: 12
+annotate_delay: 4.5

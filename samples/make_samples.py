@@ -35,6 +35,8 @@ SRC = {
         ("Accelerator supply chain and semiconductor export policy", "Show notes: discussion on chip export policy, tariff rates, and platform shifts.")]),
     "wen_junyan_yt": ("温竣岩Official", [
         ("宏观利率周期与美股估值框架拆解", "视频简介：从利率周期与现金流贴现角度分析当前大类资产配置逻辑。")]),
+    "wushi_caijing_yt": ("巫师财经", [
+        ("资本市场周期与商业案例复盘", "视频简介：回顾重大商业并购背后的资本博弈逻辑。")]),
     "farnam_street_yt": ("Farnam Street YouTube", [
         ("How to avoid availability bias in complex decisions", "Video summary: practical mental models for decision hygiene.")]),
     "stratechery_yt": ("Stratechery YouTube", [

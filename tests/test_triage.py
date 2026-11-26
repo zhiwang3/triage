@@ -197,25 +197,27 @@ def test_pinned_creator_constraints(store):
 
 
 def test_feedback_undo_and_archive_transparency(store):
+    import time as _t
+    today = _t.strftime("%Y-%m-%d")
     ann = OfflineAnnotator()
     srcs = [s for s in load_sources() if s.get("kind", "text") == "text"]
-    run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs)
+    run_window(store, ann, "morning", use_samples=True, today=today, sources=srcs)
     c = TestClient(create_app(store, W, annotator=ann))
     # 归档/淘汰透明页能看到未展示条目、分数拆解及模型/Prompt 版本,且支持按日期筛选
-    arch = c.get("/archive?status=dropped&date=2026-11-25").text
+    arch = c.get(f"/archive?status=dropped&date={today}").text
     assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.0" in arch
     assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
     # 今日全部视图
-    all_html = c.get("/?window=all&date=2026-11-25").text
+    all_html = c.get(f"/?window=all&date={today}").text
     assert "今日全部" in all_html and "评分透明" in all_html
     # 反馈锁定 + 软撤销(数据库保留历史行且 revoked=1)
     iid = store.q("SELECT item_id FROM placement WHERE tier='headline' LIMIT 1")[0]["item_id"]
     r_fb = c.post("/feedback", data={"item_id": iid, "kind": "worth"})
     assert r_fb.json()["ok"] and r_fb.json()["label"] == "值得"
-    assert 'data-recorded="值得"' in c.get("/?window=morning&date=2026-11-25").text
+    assert 'data-recorded="值得"' in c.get(f"/?window=morning&date={today}").text
     r_undo = c.delete(f"/feedback/{iid}")
     assert r_undo.json()["removed"] == 1
-    assert 'data-recorded=""' in c.get("/?window=morning&date=2026-11-25").text
+    assert 'data-recorded=""' in c.get(f"/?window=morning&date={today}").text
     assert store.q("SELECT revoked FROM feedback WHERE item_id=?", (iid,))[0]["revoked"] == 1
 
 

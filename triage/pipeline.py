@@ -111,9 +111,12 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         "FROM item i JOIN source s ON s.id=i.source_id "
         "WHERE i.annotated=0 AND i.is_rest=0 ORDER BY i.published_at DESC")
     cap = w.get("max_annotate_per_run", 12)
+    delay = w.get("annotate_delay", 0.0)
     report["deferred"] = max(0, len(pending) - cap)  # 超出本次上限,留待下次运行
     streak, newly_annotated = 0, []
     for n, r in enumerate(pending[:cap], 1):
+        if n > 1 and delay > 0 and not getattr(annotator, "offline", False):
+            time.sleep(delay)
         text = texts.get(r["id"]) or r["summary_text"] or ""
         print(f"  标注 {n}/{min(cap, len(pending))}: {r['title'][:40]}", flush=True)
         try:

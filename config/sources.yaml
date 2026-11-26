@@ -117,6 +117,15 @@ sources:
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC8GGKZyDgPblVS9_2YG-9PA"}
     sample: samples/wen_junyan_yt.xml
+  - id: wushi_caijing_yt
+    name: 巫师财经 (YouTube)
+    status: enabled
+    primary_domain: 3
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC55ahPQ7m5iJdVWcOfmuE6g"}
+    sample: samples/wushi_caijing_yt.xml
   - id: farnam_street_yt
     name: Farnam Street (YouTube)
     status: enabled
@@ -371,8 +380,8 @@ sources:
     is_primary: false
     purpose: consume
     kind: video
-    channel: {type: manual, url: ""}
-    note: B站/小红书；若查到其 YouTube channel_id 可改为 youtube_rss 启用
+    channel: {type: manual, url: "https://www.youtube.com/@LoveDoria"}
+    note: 已确认 YouTube 句柄 @LoveDoria，补全 UC... channel_id 后可改为 youtube_rss 启用
   - id: zhongjin_dianjing
     name: 中金点睛
     status: pending
