@@ -72,7 +72,7 @@ flowchart LR
 
 ### 运行机制要点
 
-1. **采集与分层**：按 `config/sources.yaml` 遍历 `enabled` 来源；休息区来源（`rest: true`）直接入库并标记 `annotated=1, assigned=1, is_rest=1`，完全跳过 AI 标注与分级；其余来源按正文长度与渠道定级为 `L0`（仅标题/无简介）、`L1`（标题+简介/短导语）或 `L2`（完整正文）。
+1. **采集与分层**：按 `config/sources.yaml` 遍历 `enabled` 来源；休息区来源（`rest: true`）直接入库并标记 `annotated=1, assigned=1, is_rest=1`，完全跳过 AI 标注与分级；YouTube 源免登录提取公开软字幕（`fetch_youtube_transcript`，预留 Tier 2 `allow_asr` 扩展口）；其余与无字幕条目按正文长度定级为 `L0`（仅标题/无简介）、`L1`（标题+简介/短导语）或 `L2`（完整正文/视频公开字幕）。
 2. **标注与容错**：每次运行最多标注 `max_annotate_per_run`（默认 12）条，超出部分留在 `pending`（`deferred`）；每次请求间隔 `annotate_delay`（默认 4.5s）防限流；单条失败标记 `ai_status='failed'` 并保留报错文本；连续 3 次失败触发熔断提前终止，下次重跑续传。
 3. **规则打分与准入**：
    - `scorer.breakdown()` 综合领域基础分、近期焦点、一手来源、结构性事件、多源覆盖、`relevance(1–5)` 与 `depth(1–5)`、`emotional` 惩罚计算原始分 `value_score`。

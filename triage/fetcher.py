@@ -1,7 +1,9 @@
 """采集:仅官方公开渠道(RSS / 官网列表页 / YouTube RSS / 播客 RSS),不模拟登录、不绕过付费墙。"""
 import hashlib
+import html as html_mod
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 
@@ -125,6 +127,82 @@ def fetch_html_article(url):
             "published_at": pub["content"] if pub and pub.get("content") else None}
 
 
+def extract_youtube_id(url):
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})", url or "")
+    return m.group(1) if m else None
+
+
+def parse_caption_xml(xml_text):
+    """解析 YouTube timedtext XML (format 3 <p>/<s> 或 format 1 <text>), 去重并转为简体。"""
+    if not xml_text or not xml_text.strip():
+        return ""
+    segs = []
+    try:
+        root = ET.fromstring(xml_text)
+        elems = root.findall(".//p") or root.findall(".//text")
+        for el in elems:
+            raw = "".join(el.itertext())
+            txt = re.sub(r"\s+", " ", html_mod.unescape(raw)).strip()
+            if txt and (not segs or segs[-1] != txt):
+                segs.append(txt)
+    except Exception:
+        soup = BeautifulSoup(xml_text, "html.parser")
+        for el in soup.find_all(["p", "text"]):
+            txt = re.sub(r"\s+", " ", html_mod.unescape(el.get_text(" "))).strip()
+            if txt and (not segs or segs[-1] != txt):
+                segs.append(txt)
+    return to_simplified(" ".join(segs))
+
+
+def fetch_youtube_transcript(video_id, allow_asr=False, timeout=12):
+    """Tier 1: 免登录提取 YouTube 公开软字幕; 无字幕时预留 Tier 2 (allow_asr) 扩展口并优雅降级。"""
+    if not video_id:
+        return "", ""
+    try:
+        gap = 0.5 - (time.monotonic() - _LAST_REQ.get("www.youtube.com", 0.0))
+        if gap > 0:
+            time.sleep(gap)
+        _LAST_REQ["www.youtube.com"] = time.monotonic()
+        r = httpx.post(
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            json={"videoId": video_id, "context": {"client": {"clientName": "ANDROID", "clientVersion": "20.10.38"}}},
+            headers=UA,
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        tracks = r.json().get("captions", {}).get("playerCaptionsTracklistRenderer", {}).get("captionTracks", [])
+        if tracks:
+            def _prio(t):
+                lang = (t.get("languageCode") or "").lower()
+                is_asr = 1 if t.get("kind") == "asr" else 0
+                lang_rank = 0 if lang.startswith("zh") else (1 if lang.startswith("en") else 2)
+                return (is_asr, lang_rank)
+            best = sorted([t for t in tracks if t.get("baseUrl")], key=_prio)
+            if best:
+                xml_text = _http(best[0]["baseUrl"], timeout=timeout, min_interval=0.4).text
+                text = parse_caption_xml(xml_text)
+                if len(text) >= 120:
+                    return text, "yt_caption"
+    except Exception:
+        pass
+    if allow_asr:
+        # Tier 2 扩展口：未来仅对白名单无字幕频道接入语音转写/多模态理解，不影响上层逻辑
+        pass
+    return "", ""
+
+
+def _enrich_youtube_transcripts(items, allow_asr=False):
+    for it in items:
+        vid = extract_youtube_id(it.get("url"))
+        if not vid:
+            continue
+        tr, tag = fetch_youtube_transcript(vid, allow_asr=allow_asr)
+        if tr:
+            it["text"] = f"{it['text']}\n\n[视频字幕]\n{tr}".strip() if it.get("text") else tr
+            it["has_transcript"] = True
+            it["transcript_source"] = tag
+
+
 def fetch_source(src, w, use_samples=False):
     """返回条目列表;任何失败抛异常,由调用方记录(失败必须可见)。"""
     limit, age = w["per_source_limit"], w["max_age_days"]
@@ -136,7 +214,10 @@ def fetch_source(src, w, use_samples=False):
         return parse_feed_bytes(data, limit, None, fetch_page=False)
     try:
         if ch_type in ("rss", "youtube_rss", "podcast_rss"):
-            return parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only)
+            items = parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only)
+            if ch_type == "youtube_rss":
+                _enrich_youtube_transcripts(items, allow_asr=bool(src.get("allow_asr", False)))
+            return items
         links = parse_html_list(_http(ch["url"]).text, ch, limit)
         if not links:
             raise ValueError("列表页未解析到文章链接(页面可能改版)")
@@ -156,9 +237,11 @@ def fetch_source(src, w, use_samples=False):
         raise
 
 
-def classify_depth(kind, text, meta_only=False):
-    """R18 三级内容获取深度: L0 仅标题 / L1 标题+简介或导语 / L2 完整正文。"""
+def classify_depth(kind, text, meta_only=False, has_transcript=False):
+    """R18/R11 三级内容获取深度: L0 仅标题 / L1 标题+简介或导语 / L2 完整正文或公开字幕。"""
     n = len((text or "").strip())
+    if has_transcript and n >= 260:
+        return ("L2", "视频公开字幕")
     if n < 20:
         return ("L0", "UP主未填简介" if kind in ("video", "podcast") else "仅获取标题（无正文）")
     if meta_only or kind in ("video", "podcast"):

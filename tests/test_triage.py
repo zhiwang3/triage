@@ -447,5 +447,53 @@ def test_r8_feedback_simplified_and_signal_split(store):
     assert rows[0]["title"] not in fs
 
 
+def test_youtube_caption_tier1_upgrade_and_fallback(store, monkeypatch):
+    from triage import fetcher, pipeline
+    assert fetcher.extract_youtube_id("https://www.youtube.com/watch?v=sof3vW4mHTs") == "sof3vW4mHTs"
+    assert fetcher.extract_youtube_id("https://www.youtube.com/shorts/bHzHWeeH93c") == "bHzHWeeH93c"
+    assert fetcher.extract_youtube_id("https://youtu.be/zdshL1IcetU?t=5") == "zdshL1IcetU"
+
+    xml3 = '<?xml version="1.0" encoding="utf-8"?><timedtext format="3"><body><p><s>Hello</s> <s>AI</s></p><p>Hello AI</p><p>繁體測試內容</p></body></timedtext>'
+    parsed = fetcher.parse_caption_xml(xml3)
+    assert "Hello AI" in parsed and parsed.count("Hello AI") == 1 and "繁体测试内容" in parsed
+
+    assert fetcher.classify_depth("video", "A" * 300, meta_only=False, has_transcript=True) == ("L2", "视频公开字幕")
+
+    vid_src = [{"id": "yt_t", "name": "YT Test", "status": "enabled", "primary_domain": 5, "is_primary": True,
+                "purpose": "research", "kind": "video", "rest": False, "pinned": False,
+                "channel": {"type": "youtube_rss", "url": "https://example.com/yt.xml"}}]
+
+    def fake_fetch(s, w, use_samples=False):
+        return [
+            {"url": "https://www.youtube.com/watch?v=abc12345678", "title": "带字幕深度AI访谈",
+             "published_at": "2026-11-26T10:00:00Z", "text": "简短简介\n\n[视频字幕]\n" + ("深度技术讨论工作流分析 " * 30),
+             "has_transcript": True, "transcript_source": "yt_caption"},
+            {"url": "https://www.youtube.com/watch?v=def12345678", "title": "无字幕仅简介视频",
+             "published_at": "2026-11-26T09:00:00Z", "text": "这是一段无字幕的视频简介，长度足够成为 L1。",
+             "has_transcript": False, "transcript_source": ""},
+        ]
+
+    monkeypatch.setattr("triage.fetcher.fetch_source", fake_fetch)
+    ann = OfflineAnnotator()
+    r = run_window(store, ann, "morning", use_samples=False, today="2026-11-26", sources=vid_src)
+    assert r["new"] == 2 and r["headlines"] == 1
+
+    rows = {x["title"]: dict(x) for x in store.q(
+        "SELECT i.id, i.title, i.meta_only, i.depth_level, i.depth_reason, p.tier FROM item i LEFT JOIN placement p ON p.item_id=i.id")}
+    assert rows["带字幕深度AI访谈"]["meta_only"] == 0 and rows["带字幕深度AI访谈"]["depth_level"] == "L2"
+    assert rows["带字幕深度AI访谈"]["tier"] == "headline"
+    assert rows["无字幕仅简介视频"]["meta_only"] == 1 and rows["无字幕仅简介视频"]["depth_level"] == "L1"
+    assert rows["无字幕仅简介视频"]["tier"] != "headline"
+
+    # Web 页面显示 "L2 视频公开字幕", 并且带字幕视频的正向反馈可进入 Few-Shot
+    html = TestClient(create_app(store, W, annotator=ann)).get("/?window=morning&date=2026-11-26").text
+    assert "L2 视频公开字幕" in html
+    store.add_feedback(rows["带字幕深度AI访谈"]["id"], "worth")
+    store.add_feedback(rows["无字幕仅简介视频"]["id"], "worth")
+    fs = pipeline.build_few_shot(store)
+    assert "带字幕深度AI访谈" in fs
+    assert "无字幕仅简介视频" not in fs
+
+
 
 

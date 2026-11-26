@@ -24,7 +24,7 @@ def build_few_shot(store, max_pos=4, max_neg=4):
            JOIN source s ON s.id=i.source_id
            LEFT JOIN card c ON c.item_id=i.id
            WHERE f.id IN (SELECT MAX(id) FROM feedback WHERE COALESCE(revoked,0)=0 GROUP BY item_id)
-             AND i.kind = 'text' AND COALESCE(i.depth_level, 'L2') != 'L0'
+             AND (i.kind = 'text' OR i.meta_only = 0) AND COALESCE(i.depth_level, 'L2') != 'L0'
            ORDER BY f.id DESC LIMIT 60""")
     pos, neg = [], []
     for r in rows:
@@ -211,9 +211,11 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                 text, h, mins = fetcher.item_fields(it)
                 if store.hash_exists(h):
                     continue
-                dl, dr = fetcher.classify_depth(kind, text, meta_only=meta_only)
+                has_tr = bool(it.get("has_transcript"))
+                item_meta_only = meta_only and not has_tr
+                dl, dr = fetcher.classify_depth(kind, text, meta_only=item_meta_only, has_transcript=has_tr)
                 iid = store.add_item(s["id"], it["url"], it["title"], it["published_at"], text, h, mins,
-                                     kind=kind, meta_only=meta_only, is_rest=is_rest, depth_level=dl, depth_reason=dr)
+                                     kind=kind, meta_only=item_meta_only, is_rest=is_rest, depth_level=dl, depth_reason=dr)
                 if iid:
                     texts[iid] = text
                     n += 1

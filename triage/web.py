@@ -100,6 +100,8 @@ def create_app(store=None, weights=None, annotator=None):
                 d["depth_badge"] = f"L0 仅标题 · {dr or '无正文'}{pin_note}"
             elif dl == "L1":
                 d["depth_badge"] = f"L1 标题+简介 · {dr}" if dr else "L1 标题+简介"
+            elif dl == "L2" and d.get("kind") == "video":
+                d["depth_badge"] = f"L2 {dr}" if dr else "L2 视频字幕"
             else:
                 d["depth_badge"] = ""
 

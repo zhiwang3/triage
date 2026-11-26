@@ -131,7 +131,7 @@ class Store:
                 "INSERT INTO item(source_id,url,title,published_at,fetched_at,summary_text,content_hash,read_minutes,"
                 "kind,meta_only,is_rest,annotated,assigned,depth_level,depth_reason,ai_status,ai_error) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (source_id, url, title, published_at, now(), (text or "")[:1500], content_hash, read_minutes,
+                (source_id, url, title, published_at, now(), (text or "")[:3000], content_hash, read_minutes,
                  kind, int(meta_only), int(is_rest), int(is_rest), int(is_rest),
                  depth_level, depth_reason, "ok" if is_rest else "pending", ""))
             return cur.lastrowid
