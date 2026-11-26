@@ -124,6 +124,7 @@ sources:
     is_primary: false
     purpose: consume
     kind: video
+    pinned: true
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC55ahPQ7m5iJdVWcOfmuE6g"}
     sample: samples/wushi_caijing_yt.xml
   - id: fenxishi_boden_yt

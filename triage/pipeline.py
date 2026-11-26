@@ -15,7 +15,7 @@ def _make_sim(annotator):
 
 
 def build_few_shot(store, max_pos=4, max_neg=4):
-    """R20: 从近期有效用户反馈自动抽取正负示例,供动态校准 Prompt。"""
+    """R20: 从近期有效纯文本(非L0)用户反馈自动抽取正负示例,避免无简介视频污染文本模型。"""
     rows = store.q(
         """SELECT f.kind, f.reason, i.title, s.name sname, COALESCE(c.conclusion, '') conclusion
            FROM feedback f
@@ -23,6 +23,7 @@ def build_few_shot(store, max_pos=4, max_neg=4):
            JOIN source s ON s.id=i.source_id
            LEFT JOIN card c ON c.item_id=i.id
            WHERE f.id IN (SELECT MAX(id) FROM feedback WHERE COALESCE(revoked,0)=0 GROUP BY item_id)
+             AND i.kind = 'text' AND COALESCE(i.depth_level, 'L2') != 'L0'
            ORDER BY f.id DESC LIMIT 60""")
     pos, neg = [], []
     for r in rows:

@@ -82,8 +82,8 @@ def test_phase2_merge_video_and_rest(store):
     # 休息区条目不进入 placement(不参与分级)
     rest_placed = store.q("SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE i.is_rest=1")
     assert rest_placed == []
-    # 视频/播客 meta_only 不得进入头条
-    video_head = store.q("SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE p.tier='headline' AND i.meta_only=1")
+    # 未置顶的视频/播客 meta_only 不得进入头条
+    video_head = store.q("SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id WHERE p.tier='headline' AND i.meta_only=1 AND s.pinned=0")
     assert video_head == []
 
     c = TestClient(create_app(store, w2, annotator=ann))
@@ -303,10 +303,15 @@ def test_r20_dynamic_few_shot_and_clean_card(store):
     store.add_feedback(rows[1]["id"], "not_needed", "太浅")
     store.add_feedback(rows[2]["id"], "worth")
     store.undo_feedback(rows[2]["id"])  # 已撤销的反馈不应进入 few-shot
+    # L0 无简介视频的正向反馈不应混入文本 few-shot
+    store.sync_sources([{"id": "v_l0", "name": "L0Vid", "status": "enabled", "primary_domain": 3, "is_primary": False, "purpose": "consume", "kind": "video", "rest": False, "pinned": True}])
+    vid_id = store.add_item("v_l0", "https://e.test/vl0", "L0无简介视频不应混入FewShot", "2026-11-26", "", "hvl0", 1, kind="video", meta_only=True, depth_level="L0", depth_reason="UP主未填简介")
+    store.add_feedback(vid_id, "move_up")
     fs = pipeline.build_few_shot(store)
     assert "高价值示例" in fs and "噪音示例" in fs and "太浅" in fs
     t2 = store.q("SELECT title FROM item WHERE id=?", (rows[2]["id"],))[0]["title"]
     assert t2 not in fs
+    assert "L0无简介视频不应混入FewShot" not in fs
     html = TestClient(create_app(store, W, annotator=ann)).get("/?window=morning&date=2026-11-26").text
     assert "关键数据原句" in html
     assert '<div class="num">原文：' not in html
