@@ -219,11 +219,11 @@ sources:
     sample: samples/sharp_tech_pod.xml
 
   # ============================================================
-  # 三、已启用 · 休息区（独立预算，不入分级矩阵）
+  # 三、休息区（独立预算，不入分级矩阵；仅使用清单内放松类大咖）
   # ============================================================
   - id: rest_99pi
-    name: 99% Invisible (休息区播客)
-    status: enabled
+    name: 99% Invisible (休息区测试源)
+    status: paused
     primary_domain: 6
     is_primary: false
     purpose: relax
@@ -231,6 +231,7 @@ sources:
     rest: true
     channel: {type: podcast_rss, url: "https://feeds.simplecast.com/BqbsxVfO"}
     sample: samples/rest_wuliaozhai.xml
+    note: 非用户原清单大咖，按 R14 暂停；休息区宁缺毋滥，待接入清单内放松类大咖（如六神磊磊、万达脱口秀）
 
   # ============================================================
   # 四、待接入 / 难源清单（status: pending，不参与自动采集，走手动转发或后续阶段）

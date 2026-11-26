@@ -73,8 +73,8 @@ def test_pipeline_samples(store):
 def test_phase2_merge_video_and_rest(store):
     ann = OfflineAnnotator()
     w2 = dict(W, max_annotate_per_run=30)
-    # 临时启用 stratechery/bloomberg_yt 专门测试跨来源事件合并
-    srcs = [dict(s, status="enabled") if s["id"] in ("stratechery", "bloomberg_yt") else s for s in load_sources()]
+    # 临时启用 stratechery/bloomberg_yt/rest_99pi 专门测试跨来源事件合并与休息区
+    srcs = [dict(s, status="enabled") if s["id"] in ("stratechery", "bloomberg_yt", "rest_99pi") else s for s in load_sources()]
     r = run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs, w=w2)
     assert r["failed"] == []
     # stratechery / bloomberg_yt / sharp_tech_pod 报道同一半导体出口政策事件,应发生跨来源合并
