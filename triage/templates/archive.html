@@ -40,11 +40,12 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
 {% if not items %}<p class="tag">当前筛选下暂无条目。</p>{% endif %}
 {% for c in items %}
 <div class="card">
-  <div class="tag">{{c.run_date or (c.fetched_at[:10] if c.fetched_at else '')}} · <b>{{c.tier_reason}}</b> · {{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}</div>
+  <div class="tag">{{c.run_date or (c.fetched_at[:10] if c.fetched_at else '')}} · <b>{{c.tier_reason}}</b> · {{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
   <div style="font-weight:600;margin:4px 0"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
   {% if c.conclusion %}<div>{{c.conclusion}}</div>{% endif %}
   {% if c.why %}<div class="tag">为何值得看：{{c.why}}</div>{% endif %}
-  {% if c.score_parts %}<div class="score">总分 {{c.value_score}}（{{c.value_level}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>{% endif %}
+  {% if c.score_parts %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>
+  {% elif c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}"></div>
 </div>
 {% endfor %}

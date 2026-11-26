@@ -56,14 +56,14 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
 
 {% for c in heads %}
 <div class="card" data-id="{{c.id}}">
-  <div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.meta_only %} · 仅标题简介{% endif %}</div>
+  <div class="tag">{% if c.pinned %}<span class="pin">置顶</span>{% endif %}{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
   <h3 style="margin:4px 0">{{c.title}}</h3>
   <div class="row">{{c.conclusion}}{% if c.number_warning %} <span class="tag">⚠ 含未能在原文核实的数字，请以原文为准</span>{% endif %}</div>
   <div class="row"><b>为何值得看：</b>{{c.why}}</div>
   {% if c.implication and c.implication != '无需行动' %}<div class="row"><b>行动：</b>{{c.implication}}</div>{% endif %}
-  {% for n in c.numbers %}<div class="num">原文：{{n}}</div>{% endfor %}
-  <div class="meta">{{c.sname}}{{' · 一手' if c.is_primary}} · {{c.n_sources}} 来源（{{c.n_research}} 研究型）· 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文</a></div>
-  <details class="srcs"><summary>评分透明：{{c.value_score}} 分（{{c.value_level}}）{% if c.event_items %} · 查看全部 {{c.event_items|length}} 个原条目{% endif %}</summary>
+  {% if c.numbers %}<div class="num"><div class="tag">关键数据原句</div>{% for n in c.numbers[:3] %}<div>· {{n}}</div>{% endfor %}</div>{% endif %}
+  <div class="meta">{{c.sname}}{{' · 一手' if c.is_primary}}{% if c.n_sources > 1 %} · 另有 {{c.n_sources - 1}} 个来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文</a></div>
+  <details class="srcs"><summary>推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）{% if c.event_items %} · 查看全部 {{c.event_items|length}} 个原条目{% endif %}</summary>
     <div>{{c.score_parts}}</div>
     {% if c.event_items %}<ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>{% endif %}
   </details>
@@ -72,11 +72,11 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
 {% endfor %}
 
 {% if sec %}<h4>二级条目</h4>
-{% for c in sec %}<details class="sec"><summary>{{c.title}} <span class="tag">· {{c.domain_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.meta_only %}（仅基于标题与简介）{% endif %} · {{c.sname}}{% if c.n_sources>1 %} 等 {{c.n_sources}} 个来源{% endif %}</span></summary>
+{% for c in sec %}<details class="sec"><summary>{{c.title}} <span class="tag">· {{c.domain_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %} · {{c.sname}}{% if c.n_sources>1 %} 等 {{c.n_sources}} 个来源{% endif %}</span></summary>
   <div class="row">{{c.conclusion}}</div>
   <div class="row"><b>为何值得看：</b>{{c.why}}</div>
   {% if c.implication and c.implication != '无需行动' %}<div class="row"><b>行动：</b>{{c.implication}}</div>{% endif %}
-  <div class="meta">评分 {{c.value_score}}（{{c.score_parts}}）· {{c.n_sources}} 来源（{{c.n_research}} 研究型）· 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文</a></div>
+  <div class="meta">推荐指数 {{c.disp_score}}/100（{{c.score_parts}}）{% if c.n_sources > 1 %} · {{c.n_sources}} 来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟 · <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文</a></div>
   {% if c.event_items %}
   <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
     <ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>

@@ -16,6 +16,7 @@ TPL = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 DOMAIN = {1: "宏观", 2: "产业", 3: "金融", 4: "城市", 5: "AI/能力", 8: "认知"}
 HL = {"short": "短", "medium": "中", "long": "长"}
 KIND = {"text": "", "video": "视频", "podcast": "播客"}
+LEVEL_CN = {"high": "高", "mid": "中", "low": "低"}
 FB_LABEL = {
     "worth": "值得",
     "not_needed": "没必要",
@@ -69,15 +70,37 @@ def create_app(store=None, weights=None, annotator=None):
             ev = d.get("ev") or d["id"]
             n_src, n_res = merge.event_stats(store, ev)
             d["n_sources"], d["n_research"] = n_src, n_res
+            dl = d.get("depth_level") or "L2"
+            dr = d.get("depth_reason") or ""
             if d.get("domain") is not None:
                 _, _, parts = scorer.breakdown(
                     d["domain"], bool(d.get("is_primary")), bool(d.get("structural")),
                     bool(d.get("emotional")), w, independent_sources=n_src,
                     relevance=d.get("relevance") if d.get("relevance") is not None else 3,
-                    depth=d.get("depth") if d.get("depth") is not None else 3)
+                    depth=d.get("depth") if d.get("depth") is not None else 3,
+                    depth_level=dl)
                 d["score_parts"] = " · ".join(parts)
             else:
                 d["score_parts"] = ""
+            d["disp_score"] = scorer.display_score(d.get("value_score"), d.get("value_level"))
+            d["level_cn"] = LEVEL_CN.get(d.get("value_level"), "")
+
+            if not d.get("annotated"):
+                if d.get("ai_status") == "failed":
+                    d["status_badge"] = f"标注失败：{d.get('ai_error') or '未知错误'}"
+                else:
+                    d["status_badge"] = "排队待标注（下次运行自动处理）"
+            else:
+                d["status_badge"] = ""
+
+            if dl == "L0":
+                pin_note = "（置顶·未读内容，需自己看）" if d.get("pinned") else ""
+                d["depth_badge"] = f"L0 仅标题 · {dr or '无正文'}{pin_note}"
+            elif dl == "L1":
+                d["depth_badge"] = f"L1 标题+简介 · {dr}" if dr else "L1 标题+简介"
+            else:
+                d["depth_badge"] = ""
+
             if n_src > 1:
                 d["event_items"] = [dict(x) for x in store.q(
                     """SELECT i.id, i.title, s.name sname, s.purpose FROM item i JOIN source s ON s.id=i.source_id
@@ -90,22 +113,27 @@ def create_app(store=None, weights=None, annotator=None):
                 d["my_fb"] = f"{lbl}（{fb['reason']}）" if fb.get("reason") else lbl
             else:
                 d["my_fb"] = ""
-            d["tier_reason"] = TIER_REASON.get(d.get("tier"), d.get("tier") or "")
-            if d.get("meta_only") and d.get("tier") in ("secondary", "overflow", "archive"):
-                d["tier_reason"] += "（视频/播客仅标题简介默认不进头条）"
+            if d["status_badge"] and d.get("tier") is None:
+                d["tier_reason"] = d["status_badge"]
+            else:
+                d["tier_reason"] = TIER_REASON.get(d.get("tier"), d.get("tier") or "")
+                if (d.get("meta_only") or dl == "L0") and d.get("tier") in ("secondary", "overflow", "archive"):
+                    d["tier_reason"] += "（仅标题/简介默认不进头条）"
             out.append(d)
         return out
 
     def fetch_rows(date, window, tier):
         if window == "all":
             rows = store.q(
-                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,COALESCE(i.event_id,i.id) ev,
+                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.annotated,
+                          i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
                           s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
                    JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE p.run_date=? AND p.tier=? ORDER BY s.pinned DESC, c.value_score DESC, p.rank""", (date, tier))
         else:
             rows = store.q(
-                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,COALESCE(i.event_id,i.id) ev,
+                """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.annotated,
+                          i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
                           s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,c.* FROM placement p
                    JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE p.run_date=? AND p.window=? AND p.tier=? ORDER BY p.rank""", (date, window, tier))
@@ -154,7 +182,8 @@ def create_app(store=None, weights=None, annotator=None):
             where.append("(i.title LIKE ? OR COALESCE(c.conclusion,'') LIKE ? OR s.name LIKE ?)")
             args.extend([like, like, like])
         rows = store.q(
-            f"""SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,COALESCE(i.event_id,i.id) ev,
+            f"""SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,i.annotated,
+                       i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
                        s.name sname,s.is_primary,s.pinned,p.run_date,p.window pwin,p.tier,c.*
                 FROM item i JOIN source s ON s.id=i.source_id
                 LEFT JOIN card c ON c.item_id=i.id LEFT JOIN placement p ON p.item_id=i.id

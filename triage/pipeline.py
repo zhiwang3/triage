@@ -4,6 +4,9 @@ import time
 from . import extractor, fetcher, merge, scorer
 from .config import load_sources, load_weights
 
+POS_KINDS = ("worth", "post_read_worth", "move_up")
+NEG_KINDS = ("not_needed", "post_read_not")
+
 
 def _make_sim(annotator):
     if not getattr(annotator, "offline", True) and hasattr(annotator, "client"):
@@ -11,10 +14,44 @@ def _make_sim(annotator):
     return merge.LexicalSim()
 
 
-def annotate_one(store, annotator, r, text, w):
+def build_few_shot(store, max_pos=4, max_neg=4):
+    """R20: 从近期有效用户反馈自动抽取正负示例,供动态校准 Prompt。"""
+    rows = store.q(
+        """SELECT f.kind, f.reason, i.title, s.name sname, COALESCE(c.conclusion, '') conclusion
+           FROM feedback f
+           JOIN item i ON i.id=f.item_id
+           JOIN source s ON s.id=i.source_id
+           LEFT JOIN card c ON c.item_id=i.id
+           WHERE f.id IN (SELECT MAX(id) FROM feedback WHERE COALESCE(revoked,0)=0 GROUP BY item_id)
+           ORDER BY f.id DESC LIMIT 60""")
+    pos, neg = [], []
+    for r in rows:
+        k = r["kind"]
+        if k in POS_KINDS and len(pos) < max_pos:
+            snippet = f"（{r['conclusion'][:50]}）" if r["conclusion"] else ""
+            pos.append(f"- [{r['sname']}] {r['title']}{snippet}")
+        elif k in NEG_KINDS and len(neg) < max_neg:
+            rsn = f"原因:{r['reason']}" if r["reason"] else "没必要"
+            neg.append(f"- [{r['sname']}] {r['title']}（{rsn}）")
+        if len(pos) >= max_pos and len(neg) >= max_neg:
+            break
+    if not pos and not neg:
+        return ""
+    lines = []
+    if pos:
+        lines.append("用户近期认可的高价值示例（应打 relevance 4-5）：")
+        lines.extend(pos)
+    if neg:
+        lines.append("用户近期拒绝的噪音示例（应打 relevance 1-2 或直接降级）：")
+        lines.extend(neg)
+    return "\n".join(lines)
+
+
+def annotate_one(store, annotator, r, text, w, few_shot=""):
     from .llm import PROMPT_VERSION
-    a = annotator.annotate(r["sname"], r["title"], text, r["pd"])
-    sc, lvl = scorer.score(a, bool(r["ip"]), w)
+    a = annotator.annotate(r["sname"], r["title"], text, r["pd"], few_shot=few_shot)
+    dl = r["depth_level"] if "depth_level" in r.keys() and r["depth_level"] else "L2"
+    sc, lvl = scorer.score(a, bool(r["ip"]), w, depth_level=dl)
     bad = extractor.verify_numbers(a.conclusion, text)
     store.x(
         "INSERT OR REPLACE INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,"
@@ -25,12 +62,12 @@ def annotate_one(store, annotator, r, text, w):
          json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
          int(a.structural), int(a.emotional), int(annotator.offline),
          getattr(annotator, "name", ""), PROMPT_VERSION, int(a.relevance), int(a.depth)))
-    store.x("UPDATE item SET annotated=1 WHERE id=?", (r["id"],))
+    store.x("UPDATE item SET annotated=1, ai_status='ok', ai_error='' WHERE id=?", (r["id"],))
     return a
 
 
 def _apply_multi_source_bonus(store, ids, w):
-    """若某事件独立来源 >= 2, 给事件内未加过分的条目加上多来源加分并重算等级。"""
+    """若某事件独立来源 >= 2, 给事件内条目加上多来源加分并重算等级。"""
     bonus = w.get("multi_source_bonus", 1.5)
     if not ids or not bonus:
         return
@@ -41,12 +78,13 @@ def _apply_multi_source_bonus(store, ids, w):
         if n >= 2:
             for r in store.q(
                 """SELECT c.item_id, c.value_score, c.domain, c.structural, c.emotional,
-                          COALESCE(c.relevance,3) relevance, COALESCE(c.depth,3) depth, s.is_primary
+                          COALESCE(c.relevance,3) relevance, COALESCE(c.depth,3) depth,
+                          COALESCE(i.depth_level,'L2') depth_level, s.is_primary
                    FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
                    WHERE COALESCE(i.event_id, i.id)=?""", (ev,)):
                 new_sc, new_lvl, _ = scorer.breakdown(
                     r["domain"], bool(r["is_primary"]), bool(r["structural"]), bool(r["emotional"]), w,
-                    independent_sources=n, relevance=r["relevance"], depth=r["depth"])
+                    independent_sources=n, relevance=r["relevance"], depth=r["depth"], depth_level=r["depth_level"])
                 store.x("UPDATE card SET value_score=?, value_level=? WHERE item_id=?", (new_sc, new_lvl, r["item_id"]))
 
 
@@ -58,11 +96,10 @@ def _dedup_by_event(store, cands):
         by_ev.setdefault(ev, []).append(c)
     reps, merged_ids = [], []
     for ev, group in by_ev.items():
-        # 若该事件在同日/近期已被展示过,则新来的同事件条目直接合并进已有卡片,不新占坑
         already = store.q(
             "SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE COALESCE(i.event_id,i.id)=? AND p.tier IN ('headline','secondary') LIMIT 1",
             (ev,))
-        group.sort(key=lambda x: (not x["meta_only"], x["value_score"], x["published_at"] or ""), reverse=True)
+        group.sort(key=lambda x: (not x["meta_only"] and x.get("depth_level") != "L0", x["value_score"], x["published_at"] or ""), reverse=True)
         if already:
             merged_ids.extend(x["id"] for x in group)
         else:
@@ -94,8 +131,9 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                 text, h, mins = fetcher.item_fields(it)
                 if store.hash_exists(h):
                     continue
+                dl, dr = fetcher.classify_depth(kind, text, meta_only=meta_only)
                 iid = store.add_item(s["id"], it["url"], it["title"], it["published_at"], text, h, mins,
-                                     kind=kind, meta_only=meta_only, is_rest=is_rest)
+                                     kind=kind, meta_only=meta_only, is_rest=is_rest, depth_level=dl, depth_reason=dr)
                 if iid:
                     texts[iid] = text
                     n += 1
@@ -105,14 +143,14 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
             store.log_fetch(s["id"], False, str(e)[:300], 0, today)
             report["failed"].append((s["id"], str(e)))
 
-    # 标注尚未标注的非休息区条目
     pending = store.q(
         "SELECT i.*, s.name sname, s.primary_domain pd, s.is_primary ip "
         "FROM item i JOIN source s ON s.id=i.source_id "
         "WHERE i.annotated=0 AND i.is_rest=0 ORDER BY i.published_at DESC")
     cap = w.get("max_annotate_per_run", 12)
     delay = w.get("annotate_delay", 0.0)
-    report["deferred"] = max(0, len(pending) - cap)  # 超出本次上限,留待下次运行
+    few_shot = build_few_shot(store)
+    report["deferred"] = max(0, len(pending) - cap)
     streak, newly_annotated = 0, []
     for n, r in enumerate(pending[:cap], 1):
         if n > 1 and delay > 0 and not getattr(annotator, "offline", False):
@@ -120,25 +158,26 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         text = texts.get(r["id"]) or r["summary_text"] or ""
         print(f"  标注 {n}/{min(cap, len(pending))}: {r['title'][:40]}", flush=True)
         try:
-            annotate_one(store, annotator, r, text, w)
+            annotate_one(store, annotator, r, text, w, few_shot=few_shot)
             newly_annotated.append(r["id"])
             streak = 0
         except Exception as e:
+            err = str(e)[:200]
+            store.x("UPDATE item SET ai_status='failed', ai_error=? WHERE id=?", (err, r["id"]))
             report["annotate_failed"] += 1
             report.setdefault("last_annotate_error", str(e))
             streak += 1
-            if streak >= 3:  # 连续失败熔断,避免长时间空转
+            if streak >= 3:
                 report["aborted"] = "连续 3 次标注失败,已提前停止;稍后重跑即可继续"
                 break
             continue
 
-    # 跨来源事件合并 + 独立多源加分
     if newly_annotated:
         merge.assign_events(store, newly_annotated, sim or _make_sim(annotator))
         _apply_multi_source_bonus(store, newly_annotated, w)
 
     cands = [dict(r) for r in store.q(
-        "SELECT i.id, i.published_at, i.meta_only, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life "
+        "SELECT i.id, i.published_at, i.meta_only, i.depth_level, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life "
         "FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id WHERE i.assigned=0 AND i.is_rest=0")]
     if force:
         store.x("DELETE FROM placement WHERE run_date=? AND window=?", (today, window))
@@ -152,7 +191,6 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         for rank, c in enumerate(lst):
             store.x("INSERT OR REPLACE INTO placement VALUES(?,?,?,?,?)", (c["id"], today, window, tier, rank))
             store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
-    # 低价值直接归档;晚间窗口结束后剩余未入选者也归档(不顺延)
     for c in reps:
         if c["value_level"] == "low" or window == "evening":
             if not store.q("SELECT 1 FROM placement WHERE item_id=?", (c["id"],)):
@@ -182,14 +220,16 @@ def submit_manual(store, annotator, url, title="", text="", window="morning", to
     if len(text) < 40:
         return {"ok": False, "need_text": True, "error": "无法自动获取正文（封闭平台或反爬限制），请粘贴正文后重新提交"}
     title = title or url
-    store.x("INSERT OR IGNORE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest) VALUES(?,?,?,?,?,?,?,?)",
-            ("manual", "手动转发", "enabled", 5, 0, "research", "text", 0))
+    store.x("INSERT OR IGNORE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest,pinned) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("manual", "手动转发", "enabled", 5, 0, "research", "text", 0, 0))
     _, h, mins = fetcher.item_fields({"title": title, "text": text})
-    iid = store.add_item("manual", url, title, time.strftime("%Y-%m-%dT%H:%M:%S"), text, h, mins, kind="text", meta_only=False, is_rest=False)
+    dl, dr = fetcher.classify_depth("text", text, meta_only=False)
+    iid = store.add_item("manual", url, title, time.strftime("%Y-%m-%dT%H:%M:%S"), text, h, mins,
+                         kind="text", meta_only=False, is_rest=False, depth_level=dl, depth_reason=dr)
     if not iid:
         return {"ok": False, "error": "该链接已在库中，无需重复提交"}
     row = store.q("SELECT i.*, s.name sname, s.primary_domain pd, s.is_primary ip FROM item i JOIN source s ON s.id=i.source_id WHERE i.id=?", (iid,))[0]
-    annotate_one(store, annotator, row, text, w)
+    annotate_one(store, annotator, row, text, w, few_shot=build_few_shot(store))
     merge.assign_events(store, [iid], sim or _make_sim(annotator))
     _apply_multi_source_bonus(store, [iid], w)
     c = store.q("SELECT c.value_level FROM card c WHERE c.item_id=?", (iid,))[0]

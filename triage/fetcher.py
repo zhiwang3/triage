@@ -156,5 +156,17 @@ def fetch_source(src, w, use_samples=False):
         raise
 
 
+def classify_depth(kind, text, meta_only=False):
+    """R18 三级内容获取深度: L0 仅标题 / L1 标题+简介或导语 / L2 完整正文。"""
+    n = len((text or "").strip())
+    if n < 20:
+        return ("L0", "UP主未填简介" if kind in ("video", "podcast") else "仅获取标题（无正文）")
+    if meta_only or kind in ("video", "podcast"):
+        return ("L1", "视频/播客仅标题与简介")
+    if n < 260:
+        return ("L1", "仅含简短导语/可能受付费墙限制")
+    return ("L2", "完整正文")
+
+
 def item_fields(it):
     return it["text"], _hash(it["title"]), _read_minutes(it["text"] or it["title"])

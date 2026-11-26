@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS item(
   id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT, url TEXT UNIQUE, title TEXT,
   published_at TEXT, fetched_at TEXT, summary_text TEXT, content_hash TEXT, read_minutes INT,
   annotated INT DEFAULT 0, assigned INT DEFAULT 0,
-  kind TEXT DEFAULT 'text', meta_only INT DEFAULT 0, is_rest INT DEFAULT 0, event_id INT);
+  kind TEXT DEFAULT 'text', meta_only INT DEFAULT 0, is_rest INT DEFAULT 0, event_id INT,
+  depth_level TEXT DEFAULT 'L2', depth_reason TEXT DEFAULT '', ai_status TEXT DEFAULT 'pending', ai_error TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS card(
   item_id INTEGER PRIMARY KEY, domain INT, is_action INT, is_fact INT, half_life TEXT,
   value_score REAL, value_level TEXT, conclusion TEXT, why TEXT, implication TEXT,
@@ -22,7 +23,7 @@ CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, item_i
 CREATE TABLE IF NOT EXISTS usage_log(id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT, window TEXT, item_id INT, ts TEXT);
 """
 
-# 旧库升级:第二/2.5阶段新增列
+# 旧库升级:第二/2.5/2.6阶段新增列
 MIGRATIONS = {
     "source": [
         ("purpose", "TEXT DEFAULT 'consume'"),
@@ -35,6 +36,10 @@ MIGRATIONS = {
         ("meta_only", "INT DEFAULT 0"),
         ("is_rest", "INT DEFAULT 0"),
         ("event_id", "INT"),
+        ("depth_level", "TEXT DEFAULT 'L2'"),
+        ("depth_reason", "TEXT DEFAULT ''"),
+        ("ai_status", "TEXT DEFAULT 'pending'"),
+        ("ai_error", "TEXT DEFAULT ''"),
     ],
     "card": [
         ("model_name", "TEXT DEFAULT ''"),
@@ -59,11 +64,23 @@ class Store:
         self.c = sqlite3.connect(str(path), check_same_thread=False)
         self.c.row_factory = sqlite3.Row
         self.c.executescript(SCHEMA)
+        added = set()
         for table, cols in MIGRATIONS.items():
             have = {r["name"] for r in self.c.execute(f"PRAGMA table_info({table})")}
             for name, decl in cols:
                 if name not in have:
                     self.c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                    added.add(f"{table}.{name}")
+        # 旧库首次升级自动回填 ai_status 与 depth_level
+        if "item.ai_status" in added:
+            self.c.execute("UPDATE item SET ai_status='ok' WHERE annotated=1")
+            self.c.execute("UPDATE item SET ai_status='pending' WHERE annotated=0")
+        if "item.depth_level" in added:
+            self.c.execute("UPDATE item SET depth_level='L0', depth_reason='UP主未填简介' WHERE kind IN ('video','podcast') AND LENGTH(TRIM(COALESCE(summary_text,''))) < 20")
+            self.c.execute("UPDATE item SET depth_level='L1', depth_reason='视频/播客仅标题与简介' WHERE kind IN ('video','podcast') AND LENGTH(TRIM(COALESCE(summary_text,''))) >= 20")
+            self.c.execute("UPDATE item SET depth_level='L0', depth_reason='仅获取标题（无正文）' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) < 20")
+            self.c.execute("UPDATE item SET depth_level='L1', depth_reason='仅含简短导语/可能受付费墙限制' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) BETWEEN 20 AND 259")
+            self.c.execute("UPDATE item SET depth_level='L2', depth_reason='完整正文' WHERE kind='text' AND LENGTH(TRIM(COALESCE(summary_text,''))) >= 260")
         self.c.commit()
 
     def q(self, sql, args=()):
@@ -84,14 +101,16 @@ class Store:
                  int(bool(s.get("pinned", False)))))
 
     def add_item(self, source_id, url, title, published_at, text, content_hash, read_minutes,
-                 kind="text", meta_only=False, is_rest=False):
+                 kind="text", meta_only=False, is_rest=False, depth_level="L2", depth_reason=""):
         """返回 item id;URL 已存在则返回 None(去重)。全文不入库,只存摘要片段。休息区条目不参与分级。"""
         try:
             cur = self.x(
                 "INSERT INTO item(source_id,url,title,published_at,fetched_at,summary_text,content_hash,read_minutes,"
-                "kind,meta_only,is_rest,annotated,assigned) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (source_id, url, title, published_at, now(), text[:1500], content_hash, read_minutes,
-                 kind, int(meta_only), int(is_rest), int(is_rest), int(is_rest)))
+                "kind,meta_only,is_rest,annotated,assigned,depth_level,depth_reason,ai_status,ai_error) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (source_id, url, title, published_at, now(), (text or "")[:1500], content_hash, read_minutes,
+                 kind, int(meta_only), int(is_rest), int(is_rest), int(is_rest),
+                 depth_level, depth_reason, "ok" if is_rest else "pending", ""))
             return cur.lastrowid
         except sqlite3.IntegrityError:
             return None

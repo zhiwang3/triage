@@ -89,7 +89,7 @@ def test_phase2_merge_video_and_rest(store):
     c = TestClient(create_app(store, w2, annotator=ann))
     html = c.get("/?window=morning&date=2026-11-25").text
     assert "查看全部" in html
-    assert "仅基于标题与简介" in html
+    assert "标题+简介" in html
 
     rest_html = c.get("/rest").text
     assert "单口喜剧演员的日常吐槽" in rest_html
@@ -205,11 +205,11 @@ def test_feedback_undo_and_archive_transparency(store):
     c = TestClient(create_app(store, W, annotator=ann))
     # 归档/淘汰透明页能看到未展示条目、分数拆解及模型/Prompt 版本,且支持按日期筛选
     arch = c.get(f"/archive?status=dropped&date={today}").text
-    assert "总分" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.0" in arch
+    assert "推荐指数" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.1" in arch
     assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
     # 今日全部视图
     all_html = c.get(f"/?window=all&date={today}").text
-    assert "今日全部" in all_html and "评分透明" in all_html
+    assert "今日全部" in all_html and "推荐指数" in all_html
     # 反馈锁定 + 软撤销(数据库保留历史行且 revoked=1)
     iid = store.q("SELECT item_id FROM placement WHERE tier='headline' LIMIT 1")[0]["item_id"]
     r_fb = c.post("/feedback", data={"item_id": iid, "kind": "worth"})
@@ -249,5 +249,67 @@ def test_relevance_depth_hard_gate():
                      relevance=5, depth=5, conclusion="c", why="w", implication="i")
     sc2, lvl2 = scorer.score(gem, False, W)
     assert lvl2 == "high" and scorer.eligible("morning", lvl2, "long")
+
+
+def test_r18_depth_classification_and_l0_cap(store):
+    from triage import fetcher
+    assert fetcher.classify_depth("video", "", meta_only=True) == ("L0", "UP主未填简介")
+    assert fetcher.classify_depth("video", "这是一段足够长的视频简介，介绍主要内容和核心看点。", meta_only=True)[0] == "L1"
+    assert fetcher.classify_depth("text", "A" * 300, meta_only=False)[0] == "L2"
+
+    # L0 仅标题不得给 high,且未置顶时不得进头条
+    a = Annotation(domain=5, is_action=True, is_fact=True, half_life="short",
+                   relevance=5, depth=5, conclusion="c", why="w", implication="i")
+    sc, lvl = scorer.score(a, True, W, depth_level="L0")
+    assert lvl == "mid"
+    cands = [
+        {"id": 1, "published_at": "2026-11-26", "value_score": 9.0, "value_level": "mid", "half_life": "medium", "depth_level": "L0", "meta_only": 1, "pinned": 0},
+        {"id": 2, "published_at": "2026-11-26", "value_score": 9.0, "value_level": "mid", "half_life": "medium", "depth_level": "L0", "meta_only": 1, "pinned": 1},
+    ]
+    h, s, _ = scorer.select(cands, "morning", W)
+    assert [x["id"] for x in h] == [2] and [x["id"] for x in s] == [1]
+
+    # 排队待标与标注失败状态在 /archive 清晰可见
+    store.sync_sources([{"id": "v1", "name": "VidSrc", "status": "enabled", "primary_domain": 5, "is_primary": False, "purpose": "research", "kind": "video", "rest": False, "pinned": False}])
+    i_pend = store.add_item("v1", "https://e.test/v1", "仅标题视频", "2026-11-26", "", "hv1", 1, kind="video", meta_only=True, depth_level="L0", depth_reason="UP主未填简介")
+    i_fail = store.add_item("v1", "https://e.test/v2", "失败视频", "2026-11-26", "", "hv2", 1, kind="video", meta_only=True, depth_level="L0", depth_reason="UP主未填简介")
+    store.x("UPDATE item SET ai_status='failed', ai_error='429 quota' WHERE id=?", (i_fail,))
+    html = TestClient(create_app(store, W)).get("/archive?status=dropped").text
+    assert "排队待标注" in html
+    assert "标注失败：429 quota" in html
+    assert "UP主未填简介" in html
+
+
+def test_r19_non_negative_display_score(store):
+    assert scorer.display_score(-2.5, "low") >= 5
+    assert 50 <= scorer.display_score(3.0, "mid") <= 74
+    assert 75 <= scorer.display_score(11.0, "high") <= 99
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    iid = store.add_item("s1", "https://e.test/neg", "负分测试", "2026-11-26", "body", "hneg", 2)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 1, 0, 1, "short", -2.5, "low", "c", "w", "i", "[]", 0, 0, 1, 1, 1, 1))
+    html = TestClient(create_app(store, W)).get("/archive?status=dropped").text
+    assert "推荐指数 5/100（低）" in html
+    assert "总分 -2.5" not in html
+
+
+def test_r20_dynamic_few_shot_and_clean_card(store):
+    from triage import pipeline
+    ann = OfflineAnnotator()
+    srcs = [s for s in load_sources() if s.get("kind", "text") == "text" and s["status"] == "enabled"]
+    run_window(store, ann, "morning", use_samples=True, today="2026-11-26", sources=srcs)
+    rows = store.q("SELECT id FROM item WHERE annotated=1 ORDER BY id LIMIT 3")
+    store.add_feedback(rows[0]["id"], "worth")
+    store.add_feedback(rows[1]["id"], "not_needed", "太浅")
+    store.add_feedback(rows[2]["id"], "worth")
+    store.undo_feedback(rows[2]["id"])  # 已撤销的反馈不应进入 few-shot
+    fs = pipeline.build_few_shot(store)
+    assert "高价值示例" in fs and "噪音示例" in fs and "太浅" in fs
+    t2 = store.q("SELECT title FROM item WHERE id=?", (rows[2]["id"],))[0]["title"]
+    assert t2 not in fs
+    html = TestClient(create_app(store, W, annotator=ann)).get("/?window=morning&date=2026-11-26").text
+    assert "关键数据原句" in html
+    assert '<div class="num">原文：' not in html
+
 
 
