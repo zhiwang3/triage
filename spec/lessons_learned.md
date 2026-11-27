@@ -55,3 +55,8 @@
 - **阶段结论（`v0.2.0` 封版自检）**：
   1. **连续微调易越过阶段边界**：Phase 2.6 之后接连顺手交付了 3 天顺延、晚间经典、R8、YouTube 软字幕、12k 采样与 UI 瘦身，缺少显式的“封版 + 复盘”检查点，容易陷入“做工具代替用工具”。
   2. **验证与门控必须尽早前置，重型编排按需引入**：探索期前几天先跑通最小闭环是合理的；但一旦跨入“多模块耦合 + 数据Schema演化”，**自动化测试回归、黄金集验证、以及阶段封版 Checklist** 就必须在工作流设计期前置考虑；而重型 Multi-Agent / MCP 编排则应等流程高度重复稳定后再加，避免过早引入过度设计。
+
+## 10. Windows 定时任务假报错 `0x1` 与缺漏午间窗口（`v0.2.0` 运维修复）
+- **现象**：早间任务已实际跑完产出头条，但计划任务返回 `0x1`；下午打开网页 `/` 默认落在未生成的 `noon` 窗口，误以为自动任务未运行。
+- **根因**：① PowerShell `*>>` 会把 Python `stderr` 上的 `urllib3` `DependencyWarning` 当成 `NativeCommandError` 导致退出码为 `1`；② 只注册了早/晚，漏了 `12:00` 午间任务且 `open_triage.bat` 打开了 `/` 而非 `/?window=all`。
+- **修法**：① 使用 `python -W ignore::Warning ... 2>&1 | Out-File ...` 并显式 `exit $LASTEXITCODE`；② 补齐 `TriageNoon`（`12:00`）、`open_triage.bat` 指向 `/?window=all`，并新增 `scripts/run_now.bat`。

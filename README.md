@@ -83,13 +83,14 @@
 
 ## 5. 日常零摩擦使用（Windows 快捷脚本）
 
-- **一键启动并打开网页**：直接双击 `scripts/open_triage.bat`（若 `8765` 端口未启动则最小化拉起服务端，随后自动打开浏览器）。
-- **注册每日定时自动分诊**（默认早 `07:00` / 晚 `20:30`，运行日志存至 `data/reports/task_*.log`）：
+- **一键启动并打开网页**：直接双击 `scripts/open_triage.bat`（若 `8765` 端口未启动则最小化拉起服务端，并自动打开 `/?window=all` 查看今日全部已生成窗口）。
+- **一键手动触发分诊**：直接双击 `scripts/run_now.bat`（按当前时间自动选择 `morning` / `noon` / `evening` 窗口并打印终端结果；命令行也可传参如 `.\scripts\run_now.bat evening --force`）。
+- **注册每日定时自动分诊**（默认早 `07:00` / 午 `12:00` / 晚 `20:30`，运行日志存至 `data/reports/task_*.log`）：
 ```powershell
 .\scripts\setup_windows_tasks.ps1
 ```
 如需修改时间或卸载定时任务：
 ```powershell
-.\scripts\setup_windows_tasks.ps1 -MorningTime "07:15" -EveningTime "20:30"
+.\scripts\setup_windows_tasks.ps1 -MorningTime "07:15" -NoonTime "12:00" -EveningTime "20:30"
 .\scripts\setup_windows_tasks.ps1 -Remove
 ```
