@@ -13,8 +13,8 @@ windows:
 secondary: 10
 rest_budget_minutes: 30
 rest_limit: 10
-max_age_days: 90             # [临时放宽，原值 30] 补抓历史样本后改回
-per_source_limit: 20         # [临时放宽，原值 8] 补抓历史样本后改回
+max_age_days: 30
+per_source_limit: 8
 max_annotate_per_run: 12
 annotate_delay: 4.5
 carryover_days: 3            # 中/长半衰期 high 超配额保留天数
