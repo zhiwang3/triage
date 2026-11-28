@@ -83,6 +83,7 @@
 - [x] ~~**014 休息区仅列标题与链接**：已核查现行实现，[pipeline.py](file:///e:/Antigravity/learn/triage/pipeline.py#L216) 对 `rest: true` 完全跳过 AI 提取与评分，[rest.html](file:///e:/Antigravity/learn/triage/templates/rest.html#L25) 仅列标题链接。~~
   - 原话：*关于休闲栏的信息，无需提取信息，无需判断价值。划分为娱乐的大咖，只需给出标题和链接即可*
 - [x] ~~**015 补充中文 L2 来源（顾子明 + 《求是》）**：已将 `ziming_jiedu`（`wwyy.org` 官方 RSS）与 `qstheory`（`qstheory.cn` 官网列表）启用入 `config/sources.yaml`；微博（`顾子明`/`巫师`）跳访客登录页、知乎（`科研汪`）返回 403，守规则 8 维持手动转发。~~
+- [x] ~~**023 接入法山叔 YouTube 官方 RSS**：已验证 `UCjC4ctPxULbLayTIYwsS18Q` 官方 RSS（15 条）且自带公开中文字幕（自动繁转简升 `L2`），已启用入 `config/sources.yaml`。~~
 
 ### 拆出的三个独立新系统 TODO（本系统只留轻量单向接口）
 1. **个人知识库**（收藏、笔记、艾宾浩斯复习、内化归档、分享输出）：本系统仅预留“收藏”导出格式；启动前先评估 Obsidian/Logseq 等现成工具。

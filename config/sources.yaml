@@ -236,6 +236,15 @@ sources:
     kind: podcast
     channel: {type: podcast_rss, url: "https://sharptech.fm/feed/podcast"}
     sample: samples/sharp_tech_pod.xml
+  - id: fashan_shu_yt
+    name: 法山叔 (YouTube)
+    status: enabled
+    primary_domain: 8
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCjC4ctPxULbLayTIYwsS18Q"}
+    sample: samples/fashan_shu_yt.xml
 
   # ============================================================
   # 三、休息区（独立预算，不入分级矩阵；仅使用清单内放松类大咖）
@@ -291,7 +300,7 @@ sources:
     purpose: consume
     kind: video
     channel: {type: bilibili_space, url: "https://space.bilibili.com/369287008"}
-    note: 需求 5.2 标注归属待确认；B站无官方 RSS
+    note: 已有 YouTube 官方 RSS (fashan_shu_yt) 启用，B站留作备选
   - id: keyanwang
     name: 科研汪的自我修养
     status: pending
