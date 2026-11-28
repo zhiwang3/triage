@@ -67,6 +67,24 @@ sources:
     kind: text
     channel: {type: rss, url: "https://www.project-syndicate.org/rss"}
     sample: samples/project_syndicate.xml
+  - id: ziming_jiedu
+    name: 顾子明 (政事堂/wwyy)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: text
+    channel: {type: rss, url: "https://wwyy.org/archives/category/guziming/feed/"}
+    sample: samples/guziming.xml
+  - id: qstheory
+    name: 求是网 (《求是》)
+    status: enabled
+    primary_domain: 2
+    is_primary: true
+    purpose: research
+    kind: text
+    channel: {type: html_list, url: "https://www.qstheory.cn/", link_pattern: "^/\\d{8}/[a-z0-9]+/c\\.html$", base: "https://www.qstheory.cn"}
+    sample: samples/qstheory.xml
 
   # ============================================================
   # 二、已启用 · 第二阶段 YouTube 与播客（11 个，仅标题与简介）
@@ -274,15 +292,6 @@ sources:
     kind: video
     channel: {type: bilibili_space, url: "https://space.bilibili.com/369287008"}
     note: 需求 5.2 标注归属待确认；B站无官方 RSS
-  - id: ziming_jiedu
-    name: 子明解读
-    status: pending
-    primary_domain: 1
-    is_primary: false
-    purpose: research
-    kind: text
-    channel: {type: manual, url: ""}
-    note: 公众号/知乎，第四阶段难源，当前走手动转发
   - id: keyanwang
     name: 科研汪的自我修养
     status: pending
@@ -290,8 +299,8 @@ sources:
     is_primary: false
     purpose: research
     kind: text
-    channel: {type: manual, url: ""}
-    note: 需求 5.2 标注归属待确认；公众号/知乎，当前走手动转发
+    channel: {type: manual, url: "https://www.zhihu.com/people/xu-qiang-70-8/posts"}
+    note: 需求 5.2 标注归属待确认；实测知乎 403 反爬，当前走手动转发
   - id: liushen_leilei
     name: 六神磊磊读金庸
     status: pending

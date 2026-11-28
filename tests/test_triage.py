@@ -61,7 +61,7 @@ def test_pipeline_samples(store):
     ann = OfflineAnnotator()
     srcs = [s for s in load_sources() if s.get("kind", "text") == "text" and s["status"] == "enabled"]
     r = run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)
-    assert r["failed"] == [] and r["new"] == 8
+    assert r["failed"] == [] and r["new"] == 10
     assert 0 < r["headlines"] <= 7
     assert run_window(store, ann, "morning", use_samples=True, today="2026-11-23", sources=srcs)["skipped"]
     r2 = run_window(store, ann, "noon", use_samples=True, today="2026-11-23", sources=srcs)
