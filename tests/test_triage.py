@@ -28,11 +28,17 @@ def test_key_figures_verbatim():
 
 
 def test_scoring_levels():
-    a = Annotation(domain=5, is_action=True, is_fact=True, half_life="short", conclusion="x", why="y", implication="z")
-    s, lvl = scorer.score(a, True, W)
-    assert lvl == "high" and s == 7.5
-    e = a.model_copy(update={"domain": 8, "emotional": True})
-    assert scorer.score(e, False, W)[1] == "low"
+    a = Annotation(domain=3, is_action=True, is_fact=True, half_life="short",
+                   relevance=4, depth=4, conclusion="x", why="y", implication="z")
+    s, lvl = scorer.score(a, W)
+    assert lvl == "high" and s == 80.0
+    m = a.model_copy(update={"relevance": 3, "depth": 3})
+    assert scorer.score(m, W) == (60.0, "mid")
+    # v3.2b: emotional 仅做 -15 减分, 不直接一票封杀高质量内容进 low
+    e = a.model_copy(update={"emotional": True})
+    assert scorer.score(e, W) == (65.0, "mid")
+    low_a = a.model_copy(update={"relevance": 2, "depth": 2})
+    assert scorer.score(low_a, W)[1] == "low"
 
 
 def test_matrix():
@@ -205,7 +211,7 @@ def test_feedback_undo_and_archive_transparency(store):
     c = TestClient(create_app(store, W, annotator=ann))
     # 归档/淘汰透明页能看到未展示条目、分数拆解及模型/Prompt 版本,且支持按日期筛选
     arch = c.get(f"/archive?status=dropped&date={today}").text
-    assert "推荐指数" in arch and "领域基础" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.1" in arch
+    assert "推荐指数" in arch and "相关度" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.2b" in arch
     assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
     # 今日全部视图
     all_html = c.get(f"/?window=all&date={today}").text
@@ -239,15 +245,20 @@ def test_model_eval_benchmark(store):
 
 
 def test_relevance_depth_hard_gate():
-    # 哪怕是领域 5 + 一手来源 + 结构性事件,只要相关度<=2(如纯物理黑洞论文)或深度<=2,一票降级为 low
-    bad_rel = Annotation(domain=5, is_action=False, is_fact=True, half_life="long",
+    # 相关度=1 或 深度=1 或 (rel<=2 且 dep<=2) 降级为 low
+    bad_rel = Annotation(domain=3, is_action=False, is_fact=True, half_life="long",
                          relevance=1, depth=5, conclusion="c", why="w", implication="i", structural=True)
-    sc, lvl = scorer.score(bad_rel, True, W)
-    assert lvl == "low" and sc <= 2.0
-    # 领域 8 原本只有 2.5 分(mid),高相关+高深度可抬升进 high
-    gem = Annotation(domain=8, is_action=False, is_fact=False, half_life="long",
-                     relevance=5, depth=5, conclusion="c", why="w", implication="i")
-    sc2, lvl2 = scorer.score(gem, False, W)
+    sc, lvl = scorer.score(bad_rel, W)
+    assert lvl == "low" and sc <= 45.0
+    # v3.2b: rel=2, dep>=3 触发背景参考保护落入 mid (防误杀高质量政策/背景文)
+    soft_mid = Annotation(domain=2, is_action=False, is_fact=True, half_life="medium",
+                          relevance=2, depth=3, conclusion="c", why="w", implication="无需行动")
+    sc_m, lvl_m = scorer.score(soft_mid, W)
+    assert lvl_m == "mid" and 50.0 <= sc_m <= 64.0
+    # 高相关+高深度不依赖领域静态底分也可直接进入 high
+    gem = Annotation(domain=4, is_action=False, is_fact=False, half_life="long",
+                     relevance=5, depth=5, conclusion="c", why="w", implication="无需行动")
+    sc2, lvl2 = scorer.score(gem, W)
     assert lvl2 == "high" and scorer.eligible("morning", lvl2, "long")
 
 
@@ -258,10 +269,10 @@ def test_r18_depth_classification_and_l0_cap(store):
     assert fetcher.classify_depth("text", "A" * 300, meta_only=False)[0] == "L2"
 
     # L0 仅标题不得给 high,且未置顶时不得进头条
-    a = Annotation(domain=5, is_action=True, is_fact=True, half_life="short",
+    a = Annotation(domain=3, is_action=True, is_fact=True, half_life="short",
                    relevance=5, depth=5, conclusion="c", why="w", implication="i")
-    sc, lvl = scorer.score(a, True, W, depth_level="L0")
-    assert lvl == "mid"
+    sc, lvl = scorer.score(a, W, depth_level="L0")
+    assert lvl == "mid" and sc <= 74.0
     cands = [
         {"id": 1, "published_at": "2026-11-26", "value_score": 9.0, "value_level": "mid", "half_life": "medium", "depth_level": "L0", "meta_only": 1, "pinned": 0},
         {"id": 2, "published_at": "2026-11-26", "value_score": 9.0, "value_level": "mid", "half_life": "medium", "depth_level": "L0", "meta_only": 1, "pinned": 1},
@@ -281,13 +292,15 @@ def test_r18_depth_classification_and_l0_cap(store):
 
 
 def test_r19_non_negative_display_score(store):
-    assert scorer.display_score(-2.5, "low") >= 5
-    assert 50 <= scorer.display_score(3.0, "mid") <= 74
-    assert 75 <= scorer.display_score(11.0, "high") <= 99
+    # 兼容历史 v3.1 (-2.5..14.5) 负分平滑映射 + 原生 v3.2b (0-100)
+    assert scorer.display_score(-2.5, "low", "v3.1") >= 5
+    assert 50 <= scorer.display_score(3.0, "mid", "v3.1") <= 74
+    assert 75 <= scorer.display_score(11.0, "high", "v3.1") <= 99
+    assert scorer.display_score(84.0, "high", "v3.2b") == 84
     store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
     iid = store.add_item("s1", "https://e.test/neg", "负分测试", "2026-11-26", "body", "hneg", 2)
-    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (iid, 1, 0, 1, "short", -2.5, "low", "c", "w", "i", "[]", 0, 0, 1, 1, 1, 1))
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 1, 0, 1, "short", -2.5, "low", "c", "w", "i", "[]", 0, 0, 1, 1, "v3.1", 1, 1))
     html = TestClient(create_app(store, W)).get("/archive?status=dropped").text
     assert "推荐指数 5/100（低）" in html
     assert "总分 -2.5" not in html
@@ -574,7 +587,7 @@ def test_gemini_disconnect_retries_and_falls_back(monkeypatch):
             if len(calls) == 2:
                 raise httpx.ReadError("[WinError 10054] 远程主机强迫关闭了一个现有的连接。")
             return type("R", (), {
-                "text": Annotation(domain=5, is_action=True, is_fact=True, half_life="short",
+                "text": Annotation(domain=3, is_action=True, is_fact=True, half_life="short",
                                    conclusion="ok", why="w", implication="无需行动").model_dump_json()
             })()
 
@@ -647,6 +660,91 @@ def test_report_html_renders_item_count_and_pinned(store):
     assert "built-in method items" not in html
     assert "<td>NormalSrc</td><td>text</td><td>1</td>" in html
     assert "PinnedSrc" in html and "置顶来源(不计入一致率)" in html
+
+
+def test_goals_single_source_and_legacy_domain_compat():
+    from triage import config, llm
+    # 历史 v3.1 旧领域号无损映射至 4 粗类; v3.2b 新编号直取 4 粗类
+    assert config.domain_name(3, "v3.1") == "宏观与金融"
+    assert config.domain_name(5, "v3.1") == "AI与个人工作流"
+    assert config.domain_name(8, "v3.1") == "认知与方法"
+    assert config.domain_name(3, "v3.2b") == "AI与个人工作流"
+    assert config.domain_name(4, "v3.2b") == "认知与方法"
+    assert "带 AI 外壳的垂直基础科研" in llm.SYSTEM
+    assert "严禁复述标题或 conclusion" in llm.SYSTEM
+
+
+def test_real_db_readonly_archive_compat(tmp_path):
+    import shutil
+    from triage.config import ROOT
+    prod_db = ROOT / "data" / "triage.db"
+    if not prod_db.exists():
+        pytest.skip("no production db")
+    copy_db = tmp_path / "triage_copy.db"
+    shutil.copy2(prod_db, copy_db)
+    st = Store(copy_db)
+    try:
+        html = TestClient(create_app(st, W)).get("/archive?status=all").text
+        assert "历史与淘汰透明区" in html
+        assert "推荐指数" in html
+        assert "宏观与金融" in html
+    finally:
+        st.c.close()
+
+
+def test_phase31_interrogate_regressions(store):
+    from triage import pipeline
+    # 1. emotional=True 在 rel=2,dep=3 与 rel=3,dep=3 之间保持单调性
+    sc_23, lv_23, _ = scorer.breakdown(False, True, W, 1, 2, 3, "L2")
+    sc_33, _, _ = scorer.breakdown(False, True, W, 1, 3, 3, "L2")
+    assert lv_23 == "low" and sc_23 < sc_33
+
+    store.sync_sources([
+        {"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False},
+        {"id": "s2", "name": "S2", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False},
+    ])
+    # 2. 历史 v3.1 low+rel=2,dep=3 不在 /archive 显示矛盾的 "背景参考保护(进二级)"
+    i_leg = store.add_item("s1", "https://e.test/leg", "Legacy v31 Card", "2026-11-28", "body " * 60, "hleg", 3)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_leg, 1, 0, 1, "long", 2.0, "low", "c", "w", "无需行动", "[]", 0, 0, 0, 0, "v3.1", 2, 3))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_leg,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_leg, "2026-11-28", "archive", "archive", 0, ""))
+    c = TestClient(create_app(store, W))
+    arch = c.get("/archive?status=all").text
+    assert "v3.1 原分 2" in arch and "背景参考保护(进二级)" not in arch
+
+    # 3. _apply_multi_source_bonus 不篡改历史 v3.1 卡片原分
+    i_v32 = store.add_item("s2", "https://e.test/new", "New v32 Card", "2026-11-30", "body " * 60, "hnew", 3)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_v32, 1, 0, 1, "long", 80.0, "high", "c", "w", "无需行动", "[]", 0, 0, 0, 0, "v3.2b", 4, 4))
+    store.x("UPDATE item SET annotated=1, event_id=? WHERE id=?", (i_leg, i_leg))
+    store.x("UPDATE item SET annotated=1, event_id=? WHERE id=?", (i_leg, i_v32))
+    pipeline._apply_multi_source_bonus(store, [i_v32], W)
+    assert store.q("SELECT value_score, prompt_version FROM card WHERE item_id=?", (i_leg,))[0]["value_score"] == 2.0
+    assert store.q("SELECT value_score FROM card WHERE item_id=?", (i_v32,))[0]["value_score"] == 84.0
+
+    # 4. 混合尺度排序: v3.1 99/100 (14.5) 排在 v3.2b 80/100 (80.0) 之前
+    i_top31 = store.add_item("s1", "https://e.test/t31", "Top31 Essay", "2026-11-28", "body " * 60, "ht31", 4)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_top31, 5, 1, 1, "long", 14.5, "high", "c", "w", "无需行动", "[]", 0, 1, 0, 0, "v3.1", 5, 5))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_top31,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_top31, "2026-11-30", "morning", "headline", 0, ""))
+
+    i_mid32 = store.add_item("s2", "https://e.test/m32", "High32 Essay", "2026-11-30", "body " * 60, "hm32", 4)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_mid32, 3, 1, 1, "long", 80.0, "high", "c", "w", "无需行动", "[]", 0, 0, 0, 0, "v3.2b", 4, 4))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_mid32,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_mid32, "2026-11-30", "evening", "headline", 0, ""))
+
+    all_html = c.get("/?window=all&date=2026-11-30").text
+    assert all_html.index("Top31 Essay") < all_html.index("High32 Essay")
+
+    store.x("UPDATE placement SET run_date='2026-11-28', window='archive', tier='archive' WHERE item_id IN (?,?)", (i_top31, i_mid32))
+    picked = pipeline._pick_evening_classics(store, "2026-11-30", 1)
+    assert [x["id"] for x in picked] == [i_top31]
+
+
+
 
 
 

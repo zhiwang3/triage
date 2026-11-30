@@ -1,0 +1,56 @@
+version: "v3.2b"
+review_quarter: "2026-Q4"
+
+# 展示与防偏食统计层（4 粗类，替代旧版空置失衡的 8 领域）
+coarse_domains:
+  1: "宏观与金融"
+  2: "产业与商业"
+  3: "AI与个人工作流"
+  4: "认知与方法"
+
+# 历史卡片旧领域号兼容映射（旧 1/2/3/4/5/8 -> 新 4 粗类）
+legacy_domain_map:
+  1: 1
+  3: 1
+  2: 2
+  4: 2
+  5: 3
+  8: 4
+
+# 算分层（4 条关注目标，随季度复审调整，不再与领域静态底分绑定）
+goals:
+  - id: g1_ai_workflow
+    title: "AI 工程落地与个人工作流提效"
+    coarse_domain: 3
+    criteria: "AI 编程、Agent 评测与架构实践、人机协作工作流、AI 辅助个人决策与知识生产（必须是工程实践、工具机制或可复用方法）。"
+  - id: g2_industry_policy
+    title: "产业格局与商业/政策结构转折"
+    coarse_domain: 2
+    criteria: "科技/芯片/算力产业链与供应链博弈、平台商业模式拐点；以及中国产业与政策深度推演（含资本与高校人才史料脉络、城建与技术官僚制度逻辑、下行周期企业/资产防御策略，以及《求是》等关于产业融合与经济结构转型的实质性战略长文）。"
+  - id: g3_macro_cycle
+    title: "宏观周期与资产定价框架"
+    coarse_domain: 1
+    criteria: "有具体数据、历史周期对照或机制推导的利率、汇率、债务信用传导与大类资产结构性变化。"
+  - id: g4_mental_models
+    title: "顶级实战者的可复用决策方法论"
+    coarse_domain: 4
+    criteria: "跨周期博弈经验、组织与风控第一性原理、能直接迁移到工作或投资检查清单中的硬核原则。"
+
+# 显式屏蔽与降分反例（源自 2026-11-30 106 条真实 v3.1+L2 样本误报集群）
+mute_rules:
+  - id: m1_ai_for_science
+    label: "带 AI 外壳的垂直基础科研/合规杂烩"
+    action: "relevance <= 2"
+    detail: "只要核心是蛋白/药物研发、分子生物、量子电路、纯数学形式化证明、政府/安全合规审计或太空硬件轶事，哪怕标题带有 Claude/AI 或出自 Anthropic Research，一律打低相关。"
+  - id: m2_abstract_philosophy_repeat
+    label: "无新事实的抽象投资哲学老生常谈"
+    action: "relevance <= 3, depth <= 3"
+    detail: "仅重复“市场不可预测/估值有泡沫/风险控制很重要/心态调整”等通用原则、缺乏当期具体新数据或明确政策/制度拐点推演的投资备忘录（包括多数例行周期感慨）与访谈，必须限制在 relevance <= 3，不得给 4-5 分。"
+  - id: m3_lifestyle_fluff
+    label: "泛成长励志、卖课营销与人物八卦传记"
+    action: "relevance <= 2"
+    detail: "一人公司课程推广、抽象自律说教、无具体可操作工程步骤的心态鸡汤，以及纯个人生平八卦访谈，一律压低。"
+  - id: m4_pr_and_noise
+    label: "企业公关秀、大会广告与短期行情口水"
+    action: "relevance <= 2, depth <= 2"
+    detail: "大会主题演讲、付费墙广告预告、短期股价涨跌评论与情绪化标题党。"

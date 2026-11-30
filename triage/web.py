@@ -9,11 +9,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import merge, pipeline, report as report_mod, scorer
-from .config import DATA_DIR, load_weights
+from .config import DATA_DIR, domain_name, load_weights
 from .db import Store
 
 TPL = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-DOMAIN = {1: "宏观", 2: "产业", 3: "金融", 4: "城市", 5: "AI/能力", 8: "认知"}
 HL = {"short": "短", "medium": "中", "long": "长"}
 KIND = {"text": "", "video": "视频", "podcast": "播客"}
 LEVEL_CN = {"high": "高", "mid": "中", "low": "低"}
@@ -66,7 +65,7 @@ def create_app(store=None, weights=None, annotator=None):
         for r in rows:
             d = dict(r)
             d["numbers"] = json.loads(d.get("numbers_json") or "[]")
-            d["domain_name"] = DOMAIN.get(d.get("domain"), "未分类")
+            d["domain_name"] = domain_name(d.get("domain"), d.get("prompt_version") or "")
             d["hl_name"] = HL.get(d.get("half_life"), "")
             d["kind_name"] = KIND.get(d.get("kind"), "")
             ev = d.get("ev") or d["id"]
@@ -75,16 +74,23 @@ def create_app(store=None, weights=None, annotator=None):
             dl = d.get("depth_level") or "L2"
             dr = d.get("depth_reason") or ""
             if d.get("domain") is not None:
-                _, _, parts = scorer.breakdown(
-                    d["domain"], bool(d.get("is_primary")), bool(d.get("structural")),
-                    bool(d.get("emotional")), w, independent_sources=n_src,
-                    relevance=d.get("relevance") if d.get("relevance") is not None else 3,
-                    depth=d.get("depth") if d.get("depth") is not None else 3,
-                    depth_level=dl)
-                d["score_parts"] = " · ".join(parts)
+                rel = d.get("relevance") if d.get("relevance") is not None else 3
+                dep = d.get("depth") if d.get("depth") is not None else 3
+                pv = d.get("prompt_version") or ""
+                if str(pv).startswith("v3.2"):
+                    _, _, parts = scorer.breakdown(
+                        bool(d.get("structural")), bool(d.get("emotional")), w, independent_sources=n_src,
+                        relevance=rel, depth=dep, depth_level=dl)
+                    d["score_parts"] = " · ".join(parts)
+                else:
+                    pv_lbl = pv or "历史规则"
+                    raw_sc = d.get("value_score")
+                    sc_txt = f"{raw_sc:g}" if raw_sc is not None else "—"
+                    d["score_parts"] = f"{pv_lbl} 原分 {sc_txt} · 相关度({rel}/5) · 深度({dep}/5)"
             else:
                 d["score_parts"] = ""
-            d["disp_score"] = scorer.display_score(d.get("value_score"), d.get("value_level"))
+            d["disp_score"] = scorer.display_score(
+                d.get("value_score"), d.get("value_level"), d.get("prompt_version") or "")
             d["level_cn"] = LEVEL_CN.get(d.get("value_level"), "")
 
             if not d.get("annotated"):
@@ -140,7 +146,10 @@ def create_app(store=None, weights=None, annotator=None):
                           i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
                           s.name sname,s.is_primary,s.pinned,p.tier,p.window pwin,COALESCE(p.slot_tag,'') slot_tag,c.* FROM placement p
                    JOIN item i ON i.id=p.item_id JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
-                   WHERE p.run_date=? AND p.tier=? ORDER BY s.pinned DESC, c.value_score DESC, p.rank""", (date, tier))
+                   WHERE p.run_date=? AND p.tier=? ORDER BY s.pinned DESC, p.rank""", (date, tier))
+            items = enrich(rows)
+            items.sort(key=lambda r: (bool(r.get("pinned")), r.get("disp_score") or 0, r.get("value_score") or 0), reverse=True)
+            return items
         else:
             rows = store.q(
                 """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.annotated,

@@ -35,7 +35,7 @@ def run_benchmark(items, model_spec=None, w=None, annotator=None, delay=4.2):
         is_pos = x["fk"] in pos_set
         try:
             a = ann.annotate(x["sname"], x["title"], x.get("summary_text") or "", x["pd"])
-            sc, lvl = scorer.score(a, bool(x["ip"]), w)
+            sc, lvl = scorer.score(a, w)
             print(f"  [{i+1:2}/{len(items)}] {lvl:4}/{sc:4} rel={a.relevance} dep={a.depth} | {'👍' if is_pos else '👎'} {x['title'][:34]}", flush=True)
             details.append({
                 "id": x["id"], "sname": x["sname"], "title": x["title"], "user_pos": is_pos, "fk": x["fk"],

@@ -5,7 +5,7 @@ sources:
   - id: anthropic_research
     name: Anthropic Research
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: true
     purpose: research
     kind: text
@@ -15,7 +15,7 @@ sources:
   - id: farnam_street
     name: Farnam Street
     status: enabled
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: research
     kind: text
@@ -34,7 +34,7 @@ sources:
   - id: the_memo
     name: The Memo (Oaktree)
     status: enabled
-    primary_domain: 3
+    primary_domain: 1
     is_primary: true
     purpose: research
     kind: text
@@ -43,7 +43,7 @@ sources:
   - id: dan_koe
     name: Dan Koe
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: text
@@ -52,7 +52,7 @@ sources:
   - id: import_ai
     name: Import AI
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: research
     kind: text
@@ -111,7 +111,7 @@ sources:
   - id: dan_koe_yt
     name: Dan Koe (YouTube)
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: video
@@ -120,7 +120,7 @@ sources:
   - id: anthropic_yt
     name: Anthropic (YouTube)
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: true
     purpose: research
     kind: video
@@ -129,7 +129,7 @@ sources:
   - id: wen_junyan_yt
     name: 温竣岩 (YouTube)
     status: enabled
-    primary_domain: 3
+    primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
@@ -138,7 +138,7 @@ sources:
   - id: wushi_caijing_yt
     name: 巫师财经 (YouTube)
     status: enabled
-    primary_domain: 3
+    primary_domain: 1
     is_primary: false
     purpose: consume
     kind: video
@@ -148,7 +148,7 @@ sources:
   - id: fenxishi_boden_yt
     name: 分析师宁辉Boden (YouTube)
     status: enabled
-    primary_domain: 3
+    primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
@@ -175,7 +175,7 @@ sources:
   - id: doria_yt
     name: 无限进化的Doria (YouTube)
     status: enabled
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: video
@@ -184,7 +184,7 @@ sources:
   - id: farnam_street_yt
     name: Farnam Street (YouTube)
     status: enabled
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: research
     kind: video
@@ -202,7 +202,7 @@ sources:
   - id: howard_marks_oaktree_yt
     name: The Memo by Howard Marks (Oaktree YouTube)
     status: enabled
-    primary_domain: 3
+    primary_domain: 1
     is_primary: true
     purpose: research
     kind: video
@@ -221,7 +221,7 @@ sources:
   - id: knowledge_project_pod
     name: The Knowledge Project (播客)
     status: enabled
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: research
     kind: podcast
@@ -239,7 +239,7 @@ sources:
   - id: fashan_shu_yt
     name: 法山叔 (YouTube)
     status: enabled
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: consume
     kind: video
@@ -252,7 +252,7 @@ sources:
   - id: rest_99pi
     name: 99% Invisible (休息区测试源)
     status: paused
-    primary_domain: 6
+    primary_domain: 0
     is_primary: false
     purpose: relax
     kind: podcast
@@ -268,7 +268,7 @@ sources:
   - id: wen_junyan_bili
     name: 温竣岩 (Bilibili)
     status: pending
-    primary_domain: 3
+    primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
@@ -286,7 +286,7 @@ sources:
   - id: zhou_xiaobing_bili
     name: 周小冰 (Bilibili)
     status: pending
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: video
@@ -295,7 +295,7 @@ sources:
   - id: fashan_shu_bili
     name: 法山叔 (Bilibili)
     status: pending
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: consume
     kind: video
@@ -304,7 +304,7 @@ sources:
   - id: keyanwang
     name: 科研汪的自我修养
     status: pending
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: research
     kind: text
@@ -313,7 +313,7 @@ sources:
   - id: liushen_leilei
     name: 六神磊磊读金庸
     status: pending
-    primary_domain: 6
+    primary_domain: 0
     is_primary: false
     purpose: relax
     kind: text
@@ -323,7 +323,7 @@ sources:
   - id: wanda_talkshow
     name: 万达脱口秀
     status: pending
-    primary_domain: 6
+    primary_domain: 0
     is_primary: false
     purpose: relax
     kind: video
@@ -333,7 +333,7 @@ sources:
   - id: malaoshi_dili
     name: 马老师讲地理
     status: pending
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: consume
     kind: video
@@ -342,7 +342,7 @@ sources:
   - id: huang_zhizhong
     name: 黄执中
     status: pending
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: podcast
@@ -351,7 +351,7 @@ sources:
   - id: yuan_benchu_douyin
     name: 袁本初的抖音
     status: pending
-    primary_domain: 8
+    primary_domain: 4
     is_primary: false
     purpose: consume
     kind: video
@@ -360,7 +360,7 @@ sources:
   - id: xiang_buhuo
     name: 向不惑
     status: pending
-    primary_domain: 5
+    primary_domain: 3
     is_primary: false
     purpose: consume
     kind: video

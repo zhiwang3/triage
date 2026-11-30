@@ -1,11 +1,11 @@
-# 价值分 = 领域权重 + 近期焦点加分 + 一手来源加分 + 结构性事件加分 + 多来源加分 - 情绪化减分
-domain_weight: {1: 3.0, 2: 3.0, 3: 3.0, 4: 2.0, 5: 4.0, 6: 0.0, 7: 6.0, 8: 2.5}
-focus_bonus: {5: 2.0}      # 近期焦点(每季度复审)
-primary_bonus: 1.5
-structural_bonus: 2.0
-multi_source_bonus: 1.5    # >=2 个独立来源覆盖同一事件
-emotional_penalty: 2.0
-level: {high: 5.0, mid: 2.5}   # >= high 为高; >= mid 为中; 其余为低
+# v3.2b 原生 0-100 纯内容打分: 14*relevance + 6*depth + structural_bonus + multi_source_bonus - emotional_penalty
+# 已移除实测零区分度的领域静态底分与一手来源静态偏置; 关注目标与屏蔽清单统一在 config/goals.yaml
+relevance_weight: 14.0
+depth_weight: 6.0
+structural_bonus: 10.0
+multi_source_bonus: 4.0    # >=2 个独立来源覆盖同一事件
+emotional_penalty: 15.0    # 纯减分, 不直接一票封杀进 low
+level: {high: 76.0, mid: 50.0}   # >=76 为高; >=50 为中(含 rel=2 且 depth>=3 软保护); 其余为低
 windows:
   morning: {label: 早, time: "07:30", headlines: 7, minutes: "7-10"}
   noon:    {label: 午, time: "12:30", headlines: 3, minutes: "3"}

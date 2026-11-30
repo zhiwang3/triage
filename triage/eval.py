@@ -32,7 +32,7 @@ def run_eval(store, model_specs, limit=8, w=None, annotators=None):
             s0 = time.perf_counter()
             try:
                 ann = a.annotate(it["sname"], it["title"], it["summary_text"] or "", it["pd"])
-                sc, lvl = scorer.score(ann, bool(it["ip"]), w)
+                sc, lvl = scorer.score(ann, w)
                 bad = extractor.verify_numbers(ann.conclusion, it["summary_text"] or "")
                 if bad:
                     num_warn += 1

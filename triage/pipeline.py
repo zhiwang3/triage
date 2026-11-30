@@ -93,7 +93,7 @@ def _apply_multi_source_bonus(store, ids, w):
                           COALESCE(c.relevance,3) relevance, COALESCE(c.depth,3) depth,
                           COALESCE(i.depth_level,'L2') depth_level, s.is_primary
                    FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
-                   WHERE COALESCE(i.event_id, i.id)=?""", (ev,)):
+                   WHERE COALESCE(i.event_id, i.id)=? AND COALESCE(c.prompt_version,'') LIKE 'v3.2%'""", (ev,)):
                 new_sc, new_lvl, _ = scorer.breakdown(
                     r["domain"], bool(r["is_primary"]), bool(r["structural"]), bool(r["emotional"]), w,
                     independent_sources=n, relevance=r["relevance"], depth=r["depth"], depth_level=r["depth_level"])
@@ -111,7 +111,7 @@ def _dedup_by_event(store, cands):
         already = store.q(
             "SELECT 1 FROM placement p JOIN item i ON i.id=p.item_id WHERE COALESCE(i.event_id,i.id)=? AND p.tier IN ('headline','secondary') LIMIT 1",
             (ev,))
-        group.sort(key=lambda x: (not x["meta_only"] and x.get("depth_level") != "L0", x["value_score"], x["published_at"] or ""), reverse=True)
+        group.sort(key=lambda x: (not x["meta_only"] and x.get("depth_level") != "L0", scorer.sort_score(x), x["value_score"], x["published_at"] or ""), reverse=True)
         if already:
             merged_ids.extend(x["id"] for x in group)
         else:
@@ -124,9 +124,10 @@ def _pick_evening_classics(store, today, limit):
     """机制 ②: 从尚未上过头条的 long+high 非 L0/非置顶条目中挑出经典长文(含历史未展示或本次新入库)。"""
     if limit <= 0:
         return []
-    rows = store.q(
+    rows = [dict(r) for r in store.q(
         """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
                   COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
+                  COALESCE(c.prompt_version,'') prompt_version,
                   EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
            FROM item i
            JOIN card c ON c.item_id=i.id
@@ -138,17 +139,17 @@ def _pick_evening_classics(store, today, limit):
              AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
              AND COALESCE(i.event_id, i.id) NOT IN (
                  SELECT COALESCE(i2.event_id, i2.id) FROM placement p2 JOIN item i2 ON i2.id=p2.item_id WHERE p2.tier='headline'
-             )
-           ORDER BY has_move_up DESC, c.value_score DESC, i.published_at DESC""",
+             )""",
         (today,),
-    )
+    )]
+    rows.sort(key=lambda r: (r["has_move_up"], scorer.sort_score(r), r["value_score"], r["published_at"] or ""), reverse=True)
     picked, seen_ev = [], set()
     for r in rows:
         ev = r["ev"]
         if ev in seen_ev:
             continue
         seen_ev.add(ev)
-        picked.append(dict(r))
+        picked.append(r)
         if len(picked) >= limit:
             break
     return picked
@@ -159,9 +160,10 @@ def _pick_carryover(store, today, days, limit, exclude_events):
     if limit <= 0 or days <= 0:
         return []
     cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=int(days))).strftime("%Y-%m-%d")
-    rows = store.q(
+    rows = [dict(r) for r in store.q(
         """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
                   COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
+                  COALESCE(c.prompt_version,'') prompt_version,
                   EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
            FROM placement p
            JOIN item i ON i.id=p.item_id
@@ -173,17 +175,17 @@ def _pick_carryover(store, today, days, limit, exclude_events):
              AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
              AND COALESCE(i.event_id, i.id) NOT IN (
                  SELECT COALESCE(i2.event_id, i2.id) FROM placement p2 JOIN item i2 ON i2.id=p2.item_id WHERE p2.tier IN ('headline','secondary')
-             )
-           ORDER BY has_move_up DESC, c.value_score DESC, i.published_at DESC""",
+             )""",
         (today, cutoff),
-    )
+    )]
+    rows.sort(key=lambda r: (r["has_move_up"], scorer.sort_score(r), r["value_score"], r["published_at"] or ""), reverse=True)
     picked, seen_ev = [], set(exclude_events or ())
     for r in rows:
         ev = r["ev"]
         if ev in seen_ev:
             continue
         seen_ev.add(ev)
-        picked.append(dict(r))
+        picked.append(r)
         if len(picked) >= limit:
             break
     return picked
@@ -261,7 +263,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         _apply_multi_source_bonus(store, newly_annotated, w)
 
     cands = [dict(r) for r in store.q(
-        "SELECT i.id, i.published_at, i.meta_only, i.depth_level, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life "
+        "SELECT i.id, i.published_at, i.meta_only, i.depth_level, i.event_id, s.pinned, c.value_score, c.value_level, c.half_life, COALESCE(c.prompt_version,'') prompt_version "
         "FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id WHERE i.assigned=0 AND i.is_rest=0")]
     reps, merged_ids = _dedup_by_event(store, cands)
     for mid in merged_ids:

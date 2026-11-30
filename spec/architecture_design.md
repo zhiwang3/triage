@@ -1,6 +1,6 @@
-# 现行系统架构设计 v2.6
+# 现行系统架构设计 v3.1（Phase 3.1）
 
-> 替代历史 `v0.1` 初版设计（[phase1_spec.md](file:///e:/Antigravity/learn/spec/archive/phase1_spec.md) 与 [phase2_spec.md](file:///e:/Antigravity/learn/spec/archive/phase2_spec.md) 已归档）。本文档准确反映当前 Phase 2.6 的实际模块边界、数据模型与运行机制。
+> 替代历史 `v0.1` 初版设计（[phase1_spec.md](file:///e:/Antigravity/learn/spec/archive/phase1_spec.md) 与 [phase2_spec.md](file:///e:/Antigravity/learn/spec/archive/phase2_spec.md) 已归档）。本文档准确反映当前 Phase 3.1（`v3.2b` 评分与 4 粗类单一真源）的实际模块边界、数据模型与运行机制。
 
 ---
 
@@ -31,20 +31,21 @@
 
 ```text
 config/
-  ├── sources.yaml      # 信源清单（enabled/paused/pending、purpose、kind、rest、pinned）
-  └── weights.yaml      # 领域权重、近期焦点、窗口配额、max_age_days、限速与退避参数
+  ├── goals.yaml        # v3.2b 单一真源：4 粗类定义、历史映射、4 条关注目标与屏蔽反例
+  ├── sources.yaml      # 信源清单（已收敛至 4 粗类，enabled/paused/pending、purpose、kind、rest、pinned）
+  └── weights.yaml      # v3.2b 原生 0-100 权重、阈值、窗口配额、max_age_days、限速与退避参数
 triage/
   ├── __init__.py       # 包标识
-  ├── __main__.py       # CLI 入口（run / serve / report / eval / benchmark / export / clear-personal）
-  ├── config.py         # 自动加载 .env 与 YAML 配置，解析 DATA_DIR
-  ├── db.py             # Store 封装、7 张表建表、MIGRATIONS 自动升级与回填、反馈软撤销
+  ├── __main__.py       # CLI 入口（run / serve [--offline] / report / eval / benchmark / export / clear-personal）
+  ├── config.py         # 自动加载 .env 与 YAML（含 goals.yaml 领域名称/历史兼容映射）
+  ├── db.py             # Store 封装（WAL+10s timeout+线程锁）、7 张表、MIGRATIONS 与反馈软撤销
   ├── fetcher.py        # RSS/HTML/YouTube/播客抓取、域名限流、412/429 退避、L0/L1/L2 深度定级
   ├── extractor.py      # 正则抽取关键数字原句（key_figures）与结论数字原文核对（verify_numbers）
   ├── merge.py          # 跨源同事件合并（GeminiEmbedSim 余弦 / LexicalSim 词重叠兜底）
-  ├── llm.py            # Prompt v3.1、GeminiAnnotator / OpenAICompatAnnotator / OfflineAnnotator
-  ├── scorer.py         # 规则打分 breakdown、一票降级、L0 封顶、0-100 展示分与窗口配额 select
-  ├── pipeline.py       # run_window 端到端流水线、动态 Few-Shot 记忆抽取、submit_manual 手动转发
-  ├── web.py            # FastAPI 路由与视图拼装（透明评分拆解、状态统计）
+  ├── llm.py            # Prompt v3.2b（由 goals.yaml 驱动）、45s 超时、断连/504/429 重试与围栏清洗
+  ├── scorer.py         # 原生 0-100 纯内容打分 breakdown、rel=2&dep>=3 保护、兼容旧卡展示分与窗口配额
+  ├── pipeline.py       # run_window 端到端流水线、动态 Few-Shot 记忆抽取、submit_manual（http/https 校验）
+  ├── web.py            # FastAPI 路由与视图拼装（4 粗类兼容展示、防孤儿反馈与非法跳转协议校验）
   ├── report.py         # 信息源价值评估报告（含样本不足防护与 pinned 来源隔离）
   ├── eval.py           # 多模型同题对比评测
   ├── benchmark.py      # 黄金评测集离线回归（支持 --hard-only 省配额）
@@ -74,12 +75,11 @@ flowchart LR
 
 1. **采集与分层**：按 `config/sources.yaml` 遍历 `enabled` 来源；休息区来源（`rest: true`）直接入库并标记 `annotated=1, assigned=1, is_rest=1`，完全跳过 AI 标注与分级；YouTube 源免登录提取公开软字幕（`fetch_youtube_transcript`，预留 Tier 2 `allow_asr` 扩展口）；其余与无字幕条目按正文长度定级为 `L0`（仅标题/无简介）、`L1`（标题+简介/短导语）或 `L2`（完整正文/视频公开字幕）。
 2. **标注与容错**：每次运行最多标注 `max_annotate_per_run`（默认 12）条，超出部分留在 `pending`（`deferred`）；每次请求间隔 `annotate_delay`（默认 4.5s）防限流；单条失败标记 `ai_status='failed'` 并保留报错文本；连续 3 次失败触发熔断提前终止，下次重跑续传。
-3. **规则打分与准入**：
-   - `scorer.breakdown()` 综合领域基础分、近期焦点、一手来源、结构性事件、多源覆盖、`relevance(1–5)` 与 `depth(1–5)`、`emotional` 惩罚计算原始分 `value_score`。
-   - **一票降级**：`relevance <= 2` 或 `depth <= 2` 强制封顶且标为 `low`。
-   - **L0 封顶与准入**：`L0` 最高仅给 `mid`；`meta_only`（视频/播客）或 `L0` 且未设 `pinned: true` 时默认不进头条。
-   - **置顶约束**：`pinned: true` 上限 3 个、计入当日窗口头条配额，但在 `report.py` 中不计入 AI 判断一致率。
-   - **对外去负分**：`scorer.display_score()` 将原始分与等级映射为 `0–100` 正整数（`low` 5–45、`mid` 50–74、`high` 75–99）。
+3. **原生 `0–100` 纯内容打分与准入（`v3.2b`）**：
+   - `scorer.breakdown()` 按 `14*relevance + 6*depth + structural_bonus(10) + multi_source_bonus(4) - emotional_penalty(15)` 计算 `0–100` 原生分（已移除 `is_primary` 与领域静态底分）；`emotional` 仅作纯减分不再一票封杀。
+   - **分级与保护**：`relevance <= 1`、`depth <= 1` 或 `(relevance == 2 and depth <= 2)` 降级为 `low`（封顶 `45`）；`relevance == 2 and depth >= 3` 触发背景参考保护进入 `mid`（`50–64`）；常规 `>= 76` 为 `high`、`>= 50` 为 `mid`。
+   - **L0 封顶与置顶约束**：`L0` 最高仅给 `mid`（`<= 74`），且与 `meta_only` 未置顶条目均不进头条；`pinned: true` 上限 3 个、计入配额、不计入 `report.py` 一致率。
+   - **历史兼容**：`config.domain_name()` 与 `scorer.display_score()` 自动识别旧版 `prompt_version`（`v3.0/v3.1`），把历史 8 领域号与 `-2.5..14.5` 分数无损映射到 4 粗类与 `0–100` 展示分。
 4. **窗口增量分配、顺延补位与晚间经典槽**：
    - `--force` 重跑同一天同一窗口时，先读取当日该窗口已占用配额再追加写入，不再清空调度表，避免产生孤立条目。
    - **3 天顺延补位（`carryover_days: 3`）**：中/长半衰期 `high`（非 L0/非仅标题且无否定反馈）的超配额文章，次日早/晚窗口在优先排完当天新内容后，若头条仍有空位则自动补位并标注 `slot_tag='carryover'`。
