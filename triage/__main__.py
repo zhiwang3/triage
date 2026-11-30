@@ -17,6 +17,7 @@ def main():
     r.add_argument("--force", action="store_true")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--offline", action="store_true", help="离线模式: 手动提交不调用大模型")
     sub.add_parser("report", help="生成信息源价值评估报告(Markdown)")
     ev = sub.add_parser("eval", help="多模型对比评测(抽样本地文章跑多个模型并生成对照报告)")
     ev.add_argument("--models", default="gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest",
@@ -41,8 +42,10 @@ def main():
         print(run_window(store, ann, a.window, use_samples=a.samples, force=a.force))
     elif a.cmd == "serve":
         import uvicorn
+        from .llm import make_annotator
         from .web import create_app
-        uvicorn.run(create_app(store), host="127.0.0.1", port=a.port)
+        ann = make_annotator("offline") if a.offline else None
+        uvicorn.run(create_app(store, annotator=ann), host="127.0.0.1", port=a.port)
     elif a.cmd == "report":
         from . import report as report_mod
         md = report_mod.render(report_mod.build(store))

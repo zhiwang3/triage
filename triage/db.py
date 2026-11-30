@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -78,10 +79,14 @@ def now():
 
 class Store:
     def __init__(self, path):
+        self._lock = threading.RLock()
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.c = sqlite3.connect(str(path), check_same_thread=False)
         self.c.row_factory = sqlite3.Row
+        self.c.execute("PRAGMA busy_timeout=10000")
+        if str(path) != ":memory:":
+            self.c.execute("PRAGMA journal_mode=WAL")
         self.c.executescript(SCHEMA)
         added = set()
         for table, cols in MIGRATIONS.items():
@@ -107,12 +112,14 @@ class Store:
         self.c.commit()
 
     def q(self, sql, args=()):
-        return self.c.execute(sql, args).fetchall()
+        with self._lock:
+            return self.c.execute(sql, args).fetchall()
 
     def x(self, sql, args=()):
-        cur = self.c.execute(sql, args)
-        self.c.commit()
-        return cur
+        with self._lock:
+            cur = self.c.execute(sql, args)
+            self.c.commit()
+            return cur
 
     def sync_sources(self, sources):
         for s in sources:

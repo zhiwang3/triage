@@ -236,6 +236,8 @@ def create_app(store=None, weights=None, annotator=None):
     def feedback(item_id: int = Form(...), kind: str = Form(...), reason: str = Form(None)):
         if kind not in FB_LABEL:
             return JSONResponse({"ok": False}, status_code=400)
+        if not store.q("SELECT 1 FROM item WHERE id=?", (item_id,)):
+            return JSONResponse({"ok": False, "error": "条目不存在"}, status_code=404)
         from .db import classify_signal
         fid = store.add_feedback(item_id, kind, reason)
         sig = classify_signal(kind, reason)
@@ -263,8 +265,11 @@ def create_app(store=None, weights=None, annotator=None):
         r = store.q("SELECT url FROM item WHERE id=?", (item_id,))
         if not r:
             return JSONResponse({"ok": False}, status_code=404)
+        target = (r[0]["url"] or "").strip()
+        if not pipeline.is_http_url(target):
+            return JSONResponse({"ok": False, "error": "非法跳转协议"}, status_code=400)
         store.log_usage("click", None, item_id)
-        return RedirectResponse(r[0]["url"])
+        return RedirectResponse(target)
 
     @app.get("/reminders.ics")
     def ics(request: Request):

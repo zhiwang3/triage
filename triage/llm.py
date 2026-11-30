@@ -68,11 +68,36 @@ class Annotation(BaseModel):
         return max(1, min(5, int(v)))
 
 
+_FENCE_RE = re.compile(r"<(/?)(article|user_feedback_memory)\b", re.I)
+
+
+def _escape_fences(s: str) -> str:
+    return _FENCE_RE.sub(r"&lt;\1\2", s or "")
+
+
+def _is_retryable_error(exc: Exception) -> bool:
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    if exc.__class__.__name__ in (
+        "RemoteProtocolError", "ReadTimeout", "ConnectTimeout",
+        "ConnectError", "PoolTimeout", "WriteTimeout",
+        "ReadError", "WriteError", "NetworkError",
+        "ProtocolError", "TransportError", "CloseError",
+    ):
+        return True
+    msg = str(exc).lower()
+    return any(t in msg for t in (
+        "503", "unavailable", "504", "deadline_exceeded", "429", "resource_exhausted",
+        "disconnected", "timeout", "timed out", "connection reset",
+        "remoteprotocol", "eof", "broken pipe", "10054", "强迫关闭",
+    ))
+
+
 def _build_prompt(source_name, title, text, default_domain, few_shot=""):
     from .fetcher import sample_excerpt
-    mem = f"<user_feedback_memory>\n{few_shot}\n</user_feedback_memory>\n" if few_shot else ""
-    return (f"{mem}来源:{source_name}(默认领域 {default_domain})\n标题:{title}\n"
-            f"<article>\n{sample_excerpt(text, 12000)}\n</article>")
+    mem = f"<user_feedback_memory>\n{_escape_fences(few_shot)}\n</user_feedback_memory>\n" if few_shot else ""
+    return (f"{mem}来源:{source_name}(默认领域 {default_domain})\n标题:{_escape_fences(title)}\n"
+            f"<article>\n{_escape_fences(sample_excerpt(text, 12000))}\n</article>")
 
 
 class GeminiAnnotator:
@@ -80,10 +105,11 @@ class GeminiAnnotator:
 
     def __init__(self, model=None, fallback_model=None):
         from google import genai
+        from google.genai import types
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("未设置环境变量 GEMINI_API_KEY")
-        self.client = genai.Client(api_key=key)
+        self.client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=45000))
         self.model = model or os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
         fb = fallback_model if fallback_model is not None else os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-flash-lite-latest")
         self.models = [self.model] + ([fb] if fb and fb != self.model else [])
@@ -104,8 +130,7 @@ class GeminiAnnotator:
                     return Annotation.model_validate_json(r.text)
                 except Exception as e:  # noqa
                     last = e
-                    busy = any(t in str(e) for t in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED"))
-                    if not busy:
+                    if not _is_retryable_error(e):
                         raise RuntimeError(f"标注失败: {e}")
                     time.sleep(3)
         raise RuntimeError(f"标注失败(模型繁忙,已重试并切换备用模型): {last}")

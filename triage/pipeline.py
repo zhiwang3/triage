@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import json
 import time
+from urllib.parse import urlparse
 
 from . import extractor, fetcher, merge, scorer
 from .config import load_sources, load_weights
@@ -335,6 +336,14 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     return report
 
 
+def is_http_url(url):
+    try:
+        p = urlparse((url or "").strip())
+        return p.scheme.lower() in ("http", "https") and bool(p.netloc)
+    except ValueError:
+        return False
+
+
 def submit_manual(store, annotator, url, title="", text="", window="morning", today=None, w=None, sim=None):
     """手动转发入口:抓不到正文则返回需要用户粘贴正文的提示;否则走同一套分级并入当前窗口。"""
     w = w or load_weights()
@@ -344,6 +353,8 @@ def submit_manual(store, annotator, url, title="", text="", window="morning", to
     text = (text or "").strip()
     if not url:
         return {"ok": False, "error": "请填写链接"}
+    if not is_http_url(url):
+        return {"ok": False, "error": "仅支持 http:// 或 https:// 链接"}
     if not text:
         try:
             art = fetcher.fetch_html_article(url)
