@@ -120,12 +120,13 @@ def _dedup_by_event(store, cands):
     return reps, merged_ids
 
 
-def _pick_evening_classics(store, today, limit):
+def _pick_evening_classics(store, today, limit, exclude_offline=True):
     """机制 ②: 从尚未上过头条的 long+high 非 L0/非置顶条目中挑出经典长文(含历史未展示或本次新入库)。"""
     if limit <= 0:
         return []
+    off_sql = " AND COALESCE(c.offline,0)=0" if exclude_offline else ""
     rows = [dict(r) for r in store.q(
-        """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
+        f"""SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
                   COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
                   COALESCE(c.prompt_version,'') prompt_version,
                   EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
@@ -134,7 +135,7 @@ def _pick_evening_classics(store, today, limit):
            JOIN source s ON s.id=i.source_id
            LEFT JOIN placement p ON p.item_id=i.id
            WHERE i.annotated=1 AND i.is_rest=0 AND i.meta_only=0 AND COALESCE(i.depth_level,'L2')!='L0'
-             AND COALESCE(s.pinned,0)=0 AND c.half_life='long' AND c.value_level='high'
+             AND COALESCE(s.pinned,0)=0 AND c.half_life='long' AND c.value_level='high'{off_sql}
              AND (p.item_id IS NULL OR (p.tier IN ('secondary','overflow','archive') AND p.run_date < ?))
              AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
              AND COALESCE(i.event_id, i.id) NOT IN (
@@ -155,13 +156,14 @@ def _pick_evening_classics(store, today, limit):
     return picked
 
 
-def _pick_carryover(store, today, days, limit, exclude_events):
+def _pick_carryover(store, today, days, limit, exclude_events, exclude_offline=True):
     """机制 ①: 近 days 天内超配额(overflow)的中/长半衰期 high 文章自动在头条空位顺延补位。"""
     if limit <= 0 or days <= 0:
         return []
     cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=int(days))).strftime("%Y-%m-%d")
+    off_sql = " AND COALESCE(c.offline,0)=0" if exclude_offline else ""
     rows = [dict(r) for r in store.q(
-        """SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
+        f"""SELECT i.id, i.published_at, i.meta_only, COALESCE(i.depth_level,'L2') depth_level,
                   COALESCE(i.event_id, i.id) ev, s.pinned, c.value_score, c.value_level, c.half_life,
                   COALESCE(c.prompt_version,'') prompt_version,
                   EXISTS(SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind='move_up') has_move_up
@@ -170,7 +172,7 @@ def _pick_carryover(store, today, days, limit, exclude_events):
            JOIN card c ON c.item_id=i.id
            JOIN source s ON s.id=i.source_id
            WHERE p.tier='overflow' AND p.run_date < ? AND p.run_date >= ?
-             AND c.value_level='high' AND c.half_life IN ('medium','long')
+             AND c.value_level='high' AND c.half_life IN ('medium','long'){off_sql}
              AND i.is_rest=0 AND i.meta_only=0 AND COALESCE(i.depth_level,'L2')!='L0'
              AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.item_id=i.id AND COALESCE(f.revoked,0)=0 AND f.kind != 'move_up')
              AND COALESCE(i.event_id, i.id) NOT IN (
@@ -280,11 +282,12 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         (today,))[0]["n"] if window == "evening" else 0
     rem_head = max(0, w["windows"][window]["headlines"] - used.get("headline", 0))
 
+    exclude_offline = not getattr(annotator, "offline", False)
     classic_heads = []
     if window == "evening" and rem_head > 0:
         classic_quota = max(0, min(int(w.get("evening_classic_slots", 1)) - used_classic, rem_head))
         if classic_quota > 0:
-            classic_heads = _pick_evening_classics(store, today, classic_quota)
+            classic_heads = _pick_evening_classics(store, today, classic_quota, exclude_offline=exclude_offline)
             if classic_heads:
                 c_ids = {c["id"] for c in classic_heads}
                 c_evs = {c["ev"] for c in classic_heads}
@@ -301,7 +304,10 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     carry_heads = []
     if window in ("morning", "evening") and len(heads) < rem_head and int(w.get("carryover_days", 3)) > 0:
         exclude_evs = {c.get("ev") or c.get("event_id") or c["id"] for c in (classic_heads + heads + sec)}
-        carry_heads = _pick_carryover(store, today, int(w.get("carryover_days", 3)), rem_head - len(heads), exclude_evs)
+        carry_heads = _pick_carryover(
+            store, today, int(w.get("carryover_days", 3)), rem_head - len(heads),
+            exclude_evs, exclude_offline=exclude_offline,
+        )
         if carry_heads:
             carry_ids = {c["id"] for c in carry_heads}
             carry_evs = {c["ev"] for c in carry_heads}

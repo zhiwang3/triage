@@ -744,6 +744,34 @@ def test_phase31_interrogate_regressions(store):
     assert [x["id"] for x in picked] == [i_top31]
 
 
+def test_online_run_excludes_offline_samples_from_classic_and_carryover(store):
+    from triage import pipeline
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+
+    i_off_cl = store.add_item("s1", "https://e.test/off_cl", "Offline Classic", "2026-11-23", "body " * 60, "hoff_cl", 4)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_off_cl, 1, 0, 1, "long", 99.0, "high", "c", "w", "无需行动", "[]", 0, 1, 0, 1, "", 5, 5))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_off_cl,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_off_cl, "2026-11-23", "archive", "archive", 0, ""))
+
+    i_real_cl = store.add_item("s1", "https://e.test/real_cl", "Real Classic", "2026-11-29", "body " * 60, "hreal_cl", 4)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_real_cl, 1, 0, 1, "long", 84.0, "high", "c", "w", "无需行动", "[]", 0, 1, 0, 0, "v3.2b", 4, 4))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_real_cl,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_real_cl, "2026-11-29", "archive", "archive", 0, ""))
+
+    i_off_co = store.add_item("s1", "https://e.test/off_co", "Offline Carryover", "2026-11-30", "body " * 60, "hoff_co", 4)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i_off_co, 1, 0, 1, "medium", 99.0, "high", "c", "w", "无需行动", "[]", 0, 1, 0, 1, "", 5, 5))
+    store.x("UPDATE item SET annotated=1, assigned=1 WHERE id=?", (i_off_co,))
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (i_off_co, "2026-11-30", "morning", "overflow", 0, ""))
+
+    assert [x["id"] for x in pipeline._pick_evening_classics(store, "2026-12-01", 2, exclude_offline=True)] == [i_real_cl]
+    assert [x["id"] for x in pipeline._pick_evening_classics(store, "2026-12-01", 2, exclude_offline=False)] == [i_off_cl, i_real_cl]
+    assert pipeline._pick_carryover(store, "2026-12-01", 3, 2, set(), exclude_offline=True) == []
+    assert [x["id"] for x in pipeline._pick_carryover(store, "2026-12-01", 3, 2, set(), exclude_offline=False)] == [i_off_co]
+
+
 
 
 
