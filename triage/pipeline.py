@@ -63,7 +63,7 @@ def annotate_one(store, annotator, r, text, w, few_shot=""):
     from .llm import PROMPT_VERSION
     a = annotator.annotate(r["sname"], r["title"], text, r["pd"], few_shot=few_shot)
     dl = r["depth_level"] if "depth_level" in r.keys() and r["depth_level"] else "L2"
-    sc, lvl = scorer.score(a, bool(r["ip"]), w, depth_level=dl)
+    sc, lvl = scorer.score(a, w, depth_level=dl)
     bad = extractor.verify_numbers(a.conclusion, text)
     store.x(
         "INSERT OR REPLACE INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,"
@@ -80,7 +80,7 @@ def annotate_one(store, annotator, r, text, w, few_shot=""):
 
 def _apply_multi_source_bonus(store, ids, w):
     """若某事件独立来源 >= 2, 给事件内条目加上多来源加分并重算等级。"""
-    bonus = w.get("multi_source_bonus", 1.5)
+    bonus = w.get("multi_source_bonus", 4.0)
     if not ids or not bonus:
         return
     evs = {r["event_id"] for r in store.q(
@@ -89,13 +89,13 @@ def _apply_multi_source_bonus(store, ids, w):
         n, _ = merge.event_stats(store, ev)
         if n >= 2:
             for r in store.q(
-                """SELECT c.item_id, c.value_score, c.domain, c.structural, c.emotional,
+                """SELECT c.item_id, c.structural, c.emotional,
                           COALESCE(c.relevance,3) relevance, COALESCE(c.depth,3) depth,
-                          COALESCE(i.depth_level,'L2') depth_level, s.is_primary
-                   FROM item i JOIN card c ON c.item_id=i.id JOIN source s ON s.id=i.source_id
+                          COALESCE(i.depth_level,'L2') depth_level
+                   FROM item i JOIN card c ON c.item_id=i.id
                    WHERE COALESCE(i.event_id, i.id)=? AND COALESCE(c.prompt_version,'') LIKE 'v3.2%'""", (ev,)):
                 new_sc, new_lvl, _ = scorer.breakdown(
-                    r["domain"], bool(r["is_primary"]), bool(r["structural"]), bool(r["emotional"]), w,
+                    bool(r["structural"]), bool(r["emotional"]), w,
                     independent_sources=n, relevance=r["relevance"], depth=r["depth"], depth_level=r["depth_level"])
                 store.x("UPDATE card SET value_score=?, value_level=? WHERE item_id=?", (new_sc, new_lvl, r["item_id"]))
 
@@ -368,7 +368,7 @@ def submit_manual(store, annotator, url, title="", text="", window="morning", to
         return {"ok": False, "need_text": True, "error": "无法自动获取正文（封闭平台或反爬限制），请粘贴正文后重新提交"}
     title = title or url
     store.x("INSERT OR IGNORE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest,pinned) VALUES(?,?,?,?,?,?,?,?,?)",
-            ("manual", "手动转发", "enabled", 5, 0, "research", "text", 0, 0))
+            ("manual", "手动转发", "enabled", 3, 0, "research", "text", 0, 0))
     _, h, mins = fetcher.item_fields({"title": title, "text": text})
     dl, dr = fetcher.classify_depth("text", text, meta_only=False)
     iid = store.add_item("manual", url, title, time.strftime("%Y-%m-%dT%H:%M:%S"), text, h, mins,

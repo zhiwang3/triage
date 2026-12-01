@@ -3,6 +3,8 @@
 
 def breakdown(structural, emotional, w, independent_sources=1, relevance=3, depth=3, depth_level="L2"):
     """返回 (total_score, level, parts_list) 以便页面透明展示每一项加减分。"""
+    if not isinstance(w, dict):
+        raise TypeError(f"weights config w must be dict, got {type(w).__name__}")
     rw = w.get("relevance_weight", 14.0)
     dw = w.get("depth_weight", 6.0)
     rp = relevance * rw
