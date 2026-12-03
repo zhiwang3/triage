@@ -772,6 +772,33 @@ def test_online_run_excludes_offline_samples_from_classic_and_carryover(store):
     assert [x["id"] for x in pipeline._pick_carryover(store, "2026-12-01", 3, 2, set(), exclude_offline=False)] == [i_off_co]
 
 
+def test_resolve_serve_port_fallback_and_explicit_fail(monkeypatch):
+    import socket
+    from triage import __main__ as cli_main
+
+    # 1. 真实占住一个临时回环端口, 验证默认模式自动顺延到下一个可用端口, 显式 --port 报错退出
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind(("127.0.0.1", 0))
+    blocked_port = blocker.getsockname()[1]
+    try:
+        picked = cli_main.resolve_serve_port("127.0.0.1", blocked_port, explicit=False)
+        assert picked > blocked_port
+        with pytest.raises(SystemExit) as exc:
+            cli_main.resolve_serve_port("127.0.0.1", blocked_port, explicit=True)
+        assert str(blocked_port) in str(exc.value)
+        assert f"--port {picked}" in str(exc.value)
+    finally:
+        blocker.close()
+
+    # 2. 确定性模拟 8765 被 Windows 系统/动态端口占用时的顺延行为
+    monkeypatch.setattr(cli_main, "_can_bind", lambda host, p: p != 8765)
+    assert cli_main.resolve_serve_port("127.0.0.1", 8765, explicit=False) == 8766
+    with pytest.raises(SystemExit) as exc2:
+        cli_main.resolve_serve_port("127.0.0.1", 8765, explicit=True)
+    assert "--port 8766" in str(exc2.value)
+
+
+
 
 
 

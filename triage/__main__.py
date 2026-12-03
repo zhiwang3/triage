@@ -1,9 +1,35 @@
 import argparse
 import os
+import socket
 import time
 
 from .config import DATA_DIR
 from .db import Store
+
+
+def _can_bind(host: str, port: int) -> bool:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def resolve_serve_port(host: str, port: int, *, explicit: bool = False, max_tries: int = 20) -> int:
+    """Resolve a bindable loopback port, auto-falling back on default port collisions."""
+    if _can_bind(host, port):
+        return port
+    cand = next((p for p in range(port + 1, port + 1 + max_tries) if _can_bind(host, p)), None)
+    if explicit:
+        hint = f"，请改用 --port {cand}" if cand else ""
+        raise SystemExit(f"端口 {port} 不可用（已被占用或受 Windows 系统/动态端口保留）{hint}")
+    if cand is not None:
+        print(f"提示: 端口 {port} 已被占用或受系统保留，已自动切换至 http://{host}:{cand}", flush=True)
+        return cand
+    raise SystemExit(f"端口 {port}-{port + max_tries} 均不可用，请手动指定 --port")
 
 
 def main():
@@ -16,7 +42,7 @@ def main():
     r.add_argument("--model", help="指定标注模型,如 gemini:gemini-flash-latest 或 openai:deepseek-chat")
     r.add_argument("--force", action="store_true")
     s = sub.add_parser("serve")
-    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--port", type=int, default=None, help="监听端口(默认 8765，被占用时自动顺延)")
     s.add_argument("--offline", action="store_true", help="离线模式: 手动提交不调用大模型")
     sub.add_parser("report", help="生成信息源价值评估报告(Markdown)")
     ev = sub.add_parser("eval", help="多模型对比评测(抽样本地文章跑多个模型并生成对照报告)")
@@ -44,8 +70,14 @@ def main():
         import uvicorn
         from .llm import make_annotator
         from .web import create_app
+        explicit = a.port is not None
+        req_port = a.port if explicit else int(os.environ.get("TRIAGE_PORT", "8765"))
+        port = resolve_serve_port("127.0.0.1", req_port, explicit=explicit)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (DATA_DIR / "server.port").write_text(str(port), encoding="utf-8")
+        print(f"服务地址: http://127.0.0.1:{port}", flush=True)
         ann = make_annotator("offline") if a.offline else None
-        uvicorn.run(create_app(store, annotator=ann), host="127.0.0.1", port=a.port)
+        uvicorn.run(create_app(store, annotator=ann), host="127.0.0.1", port=port)
     elif a.cmd == "report":
         from . import report as report_mod
         md = report_mod.render(report_mod.build(store))
