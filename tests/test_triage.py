@@ -798,6 +798,30 @@ def test_resolve_serve_port_fallback_and_explicit_fail(monkeypatch):
     assert "--port 8766" in str(exc2.value)
 
 
+def test_run_window_handles_non_gbk_title_on_gbk_stdout(store, monkeypatch):
+    import io
+    import sys
+
+    store.sync_sources([{"id": "ps", "name": "Project Syndicate", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    id_nino = store.add_item("ps", "https://e.test/nino", "Saving Lives in a Super El Niño", "2026-12-04T15:32:00", "El Niño climate " * 20, "hnino", 3)
+    id_high = store.add_item("ps", "https://e.test/high", "High Long Essay", "2026-12-07T07:00:00", "long body " * 20, "hhigh", 5)
+    store.x("INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (id_high, 2, 1, 1, "long", 90.0, "high", "c", "w", "i", "[]", 0, 1, 0, 0, "v3.2b", 4, 4))
+    store.x("UPDATE item SET annotated=1, ai_status='ok' WHERE id=?", (id_high,))
+
+    buf = io.BytesIO()
+    strict_gbk = io.TextIOWrapper(buf, encoding="gbk", errors="strict")
+    monkeypatch.setattr(sys, "stdout", strict_gbk)
+
+    r = run_window(store, OfflineAnnotator(), "morning", use_samples=False, today="2026-12-08", sources=[], w=W)
+    strict_gbk.flush()
+    assert r["headlines"] >= 1
+    assert store.q("SELECT annotated, assigned FROM item WHERE id=?", (id_nino,))[0]["annotated"] == 1
+    assert store.q("SELECT annotated, assigned FROM item WHERE id=?", (id_high,))[0]["assigned"] == 1
+    assert store.q("SELECT tier FROM placement WHERE item_id=? AND run_date='2026-12-08' AND window='morning'", (id_high,))[0]["tier"] == "headline"
+
+
+
 
 
 

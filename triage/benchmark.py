@@ -7,6 +7,7 @@ from pathlib import Path
 from . import report as report_mod, scorer
 from .config import DATA_DIR, load_weights
 from .llm import PROMPT_VERSION, make_annotator
+from .pipeline import _safe_print
 
 
 def load_golden(path=None):
@@ -36,7 +37,7 @@ def run_benchmark(items, model_spec=None, w=None, annotator=None, delay=4.2):
         try:
             a = ann.annotate(x["sname"], x["title"], x.get("summary_text") or "", x["pd"])
             sc, lvl = scorer.score(a, w)
-            print(f"  [{i+1:2}/{len(items)}] {lvl:4}/{sc:4} rel={a.relevance} dep={a.depth} | {'👍' if is_pos else '👎'} {x['title'][:34]}", flush=True)
+            _safe_print(f"  [{i+1:2}/{len(items)}] {lvl:4}/{sc:4} rel={a.relevance} dep={a.depth} | {'👍' if is_pos else '👎'} {x['title'][:34]}")
             details.append({
                 "id": x["id"], "sname": x["sname"], "title": x["title"], "user_pos": is_pos, "fk": x["fk"],
                 "old_lv": x.get("lv"), "old_sc": x.get("sc"),
@@ -44,7 +45,7 @@ def run_benchmark(items, model_spec=None, w=None, annotator=None, delay=4.2):
                 "ok": True,
             })
         except Exception as e:
-            print(f"  [{i+1:2}/{len(items)}] FAIL | {x['title'][:34]}: {str(e)[:60]}", flush=True)
+            _safe_print(f"  [{i+1:2}/{len(items)}] FAIL | {x['title'][:34]}: {str(e)[:60]}")
             details.append({"id": x["id"], "sname": x["sname"], "title": x["title"], "user_pos": is_pos, "fk": x["fk"], "ok": False, "error": str(e)[:100]})
     a_pred = sum(1 for d in details if d["ok"] and d["new_lv"] == "high")
     a_tp = sum(1 for d in details if d["ok"] and d["new_lv"] == "high" and d["user_pos"])

@@ -1,10 +1,19 @@
 from datetime import datetime, timedelta
 import json
+import sys
 import time
 from urllib.parse import urlparse
 
 from . import extractor, fetcher, merge, scorer
 from .config import load_sources, load_weights
+
+
+def _safe_print(msg: str) -> None:
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(msg.encode(enc, errors="replace").decode(enc, errors="replace"), flush=True)
 
 POS_KINDS = ("worth", "post_read_worth", "move_up")
 NEG_KINDS = ("not_needed", "post_read_not")
@@ -244,7 +253,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         if n > 1 and delay > 0 and not getattr(annotator, "offline", False):
             time.sleep(delay)
         text = texts.get(r["id"]) or r["summary_text"] or ""
-        print(f"  标注 {n}/{min(cap, len(pending))}: {r['title'][:40]}", flush=True)
+        _safe_print(f"  标注 {n}/{min(cap, len(pending))}: {r['title'][:40]}")
         try:
             annotate_one(store, annotator, r, text, w, few_shot=few_shot)
             newly_annotated.append(r["id"])

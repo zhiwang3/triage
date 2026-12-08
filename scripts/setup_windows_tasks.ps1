@@ -31,7 +31,7 @@ $Tasks = @(
 )
 
 foreach ($T in $Tasks) {
-    $Cmd = "`$ErrorActionPreference='Continue'; Set-Location '$RepoRoot'; `"=== `$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===`" | Out-File -FilePath '$($T.Log)' -Append -Encoding utf8; & '$PyExe' -W ignore::Warning -m triage run --window $($T.Window) 2>&1 | Out-File -FilePath '$($T.Log)' -Append -Encoding utf8; exit `$LASTEXITCODE"
+    $Cmd = "`$ErrorActionPreference='Continue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); `$env:PYTHONUTF8='1'; `$env:PYTHONIOENCODING='utf-8:replace'; Set-Location '$RepoRoot'; `"=== `$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===`" | Out-File -FilePath '$($T.Log)' -Append -Encoding utf8; & '$PyExe' -W ignore::Warning -m triage run --window $($T.Window) 2>&1 | Out-File -FilePath '$($T.Log)' -Append -Encoding utf8; exit `$LASTEXITCODE"
     $Encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Cmd))
     $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $Encoded" -WorkingDirectory $RepoRoot
     $Trigger = New-ScheduledTaskTrigger -Daily -At $T.At

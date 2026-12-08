@@ -1,10 +1,21 @@
 import argparse
 import os
 import socket
+import sys
 import time
 
 from .config import DATA_DIR
 from .db import Store
+
+
+def _configure_stdio() -> None:
+    """Prevent Windows GBK console streams from raising UnicodeEncodeError on rare symbols."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(errors="replace")
+        except Exception:
+            pass
 
 
 def _can_bind(host: str, port: int) -> bool:
@@ -33,6 +44,7 @@ def resolve_serve_port(host: str, port: int, *, explicit: bool = False, max_trie
 
 
 def main():
+    _configure_stdio()
     p = argparse.ArgumentParser(prog="triage")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="采集并生成某窗口")
