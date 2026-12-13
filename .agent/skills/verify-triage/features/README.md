@@ -42,5 +42,6 @@ Keep implementation internals out of the map. Name only user paths, stable handl
 - [Window triage and browsing](./window-triage.md) covers CLI window generation, idempotency, `--force`, Web window views, score breakdown, and `/go/{id}` click logging.
 - [Feedback loop](./feedback-loop.md) covers three-state card feedback, optional negative reasons, soft-revoke undo, and the post-read modal.
 - [Archive transparency](./archive-transparency.md) covers `/archive` status tabs, date and keyword filters, score formulas, and `move_up` recovery.
+- Weekly calibration (`GET /weekly?week=YYYY-Www`) covers medium/long half-life weekly picks, deterministic 10-item dropped/overflow miss-rate sampling (`POST /feedback`), secondary `move_up` count, and expired `focus` reminders.
 - [Manual submit](./manual-submit.md) covers `#mform` / `POST /submit` text ingestion, missing-text error handling, duplicate rejection, and immediate placement.
 - [Report, rest zone, and calendar](./report-and-rest.md) covers `/report`, CLI `triage report`, `/rest` independent rest zone, and `/reminders.ics`.

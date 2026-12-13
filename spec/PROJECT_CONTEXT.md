@@ -7,7 +7,7 @@
 - **项目名称**：个人信息分诊助手（Personal Information Triage Assistant）
 - **一句话目标**：以注意力保护为核心，将公开信息源按领域、性质、半衰期和价值分级，在固定窗口以“结论+理由”卡片交付，不替用户做决策。
 - **主要用户**：单一用户（本人 / PM）
-- **当前阶段**：**Phase 3.1 已上线交付（2026-11-30，`af72920`，`38 passed` + `verify-triage` 实机验收），当前处于 3–7 天稳态观察期**——已完成 `NF-1..NF-6` 并发与边界止血、`012` 4 粗类单一真源重构（[goals.yaml](file:///e:/Antigravity/learn/config/goals.yaml)）、`011` `v3.2b` 原生 `0–100` 评分与 `010` 文案提纯，历史 `v3.1` 卡片完全向后兼容。下一步为 Phase 3.2（`R16` 最小 `/weekly` 周度校准页 + `R9/R4/R6` 体验收口；`003` 自动 `source_bias` 经零泄漏实测证伪已移出，由 Phase 3.3 动态相似检索 Few-Shot + Hybrid 校准承接）。
+- **当前阶段**：**Phase 3.2 已上线交付（2026-12-13，`45 passed` + `verify-triage` 实机验收）**——已完成 `R9`（`weights.yaml` `active_windows` 与 `max_age_days: 7`）、`R4`（`primary_domain` 选填与 [goals.yaml](file:///e:/Antigravity/learn/config/goals.yaml) `focus` `deadline`）、`R6`（`archive_daily_limit: 20`）以及 `R16`/`R23`（新增 `/weekly` 周度校准页与固定抽查周漏看率）。继续以默认 `v3.2b` 口径攒够 `>= 50` 条干净 `L2` 反馈后进入 Phase 3.3（动态相似检索 Few-Shot + Hybrid 校准）。
 - **当前阶段验收依据**：[v0.2_review.md](file:///e:/Antigravity/learn/spec/archive/v0.2_review.md)、[ideas.md](file:///e:/Antigravity/learn/spec/ideas.md)
 
 ## 2. 正式文档路径（Source of Truth）
@@ -27,8 +27,8 @@
 
 - **仓库根目录**：`.`（`e:\Antigravity\learn`）
 - **应用入口**：`triage/`（CLI `.\.venv\Scripts\python -m triage ...`；Web `.\.venv\Scripts\python -m triage serve`）
-- **配置文件**：`config/sources.yaml`（信息源清单）、`config/weights.yaml`（权重、配额与限速）、`config/goals.yaml`（`v3.2` 四条关注目标、屏蔽清单与 4 粗类映射）
-- **单元测试命令**：`.\.venv\Scripts\python -m pytest -q`（当前 38 passed）
+- **配置文件**：`config/sources.yaml`（信息源清单，`primary_domain` 选填）、`config/weights.yaml`（权重、配额、限速、`active_windows`、`archive_daily_limit`、`max_age_days`）、`config/goals.yaml`（`v3.2` 四条关注目标、屏蔽清单、4 粗类映射与 `focus` 近期焦点 `deadline`）
+- **单元测试命令**：`.\.venv\Scripts\python -m pytest -q`（当前 45 passed）
 - **黄金集回归命令**：`.\.venv\Scripts\python -m triage benchmark --hard-only`
 - **数据与报告存储**：`data/triage.db`（本地 SQLite）、`data/reports/`（`report`/`eval`/`benchmark` 生成报告），均不进 Git
 
