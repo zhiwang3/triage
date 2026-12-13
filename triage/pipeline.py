@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlparse
 
 from . import extractor, fetcher, merge, scorer
-from .config import load_sources, load_weights
+from .config import active_windows, load_sources, load_weights
 
 
 def _safe_print(msg: str) -> None:
@@ -281,19 +281,23 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
         store.x("INSERT OR REPLACE INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (mid, today, window, "merged", 0, ""))
         store.x("UPDATE item SET assigned=1 WHERE id=?", (mid,))
 
+    aw = active_windows(w)
+    last_win = list(aw)[-1]
+    is_last = (window == last_win)
     used = {r["tier"]: r["n"] for r in store.q(
         "SELECT tier, COUNT(*) n FROM placement WHERE run_date=? AND window=? GROUP BY tier", (today, window))}
     used_pinned = store.q(
         "SELECT COUNT(*) n FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id "
         "WHERE p.run_date=? AND p.window=? AND p.tier='headline' AND s.pinned=1", (today, window))[0]["n"]
     used_classic = store.q(
-        "SELECT COUNT(*) n FROM placement WHERE run_date=? AND window='evening' AND tier='headline' AND COALESCE(slot_tag,'')='classic'",
-        (today,))[0]["n"] if window == "evening" else 0
-    rem_head = max(0, w["windows"][window]["headlines"] - used.get("headline", 0))
+        "SELECT COUNT(*) n FROM placement WHERE run_date=? AND window=? AND tier='headline' AND COALESCE(slot_tag,'')='classic'",
+        (today, window))[0]["n"] if is_last else 0
+    win_head = aw[window]["headlines"] if window in aw else w["windows"][window]["headlines"]
+    rem_head = max(0, win_head - used.get("headline", 0))
 
     exclude_offline = not getattr(annotator, "offline", False)
     classic_heads = []
-    if window == "evening" and rem_head > 0:
+    if is_last and rem_head > 0:
         classic_quota = max(0, min(int(w.get("evening_classic_slots", 1)) - used_classic, rem_head))
         if classic_quota > 0:
             classic_heads = _pick_evening_classics(store, today, classic_quota, exclude_offline=exclude_offline)
@@ -304,14 +308,16 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                 rem_head -= len(classic_heads)
 
     w_rem = dict(w)
-    w_rem["windows"] = dict(w["windows"])
-    w_rem["windows"][window] = dict(w["windows"][window], headlines=rem_head)
+    w_rem.pop("active_windows", None)
+    w_rem["windows"] = {k: (dict(v, headlines=rem_head) if k == window else dict(v)) for k, v in aw.items()}
+    if window not in w_rem["windows"]:
+        w_rem["windows"][window] = dict(w["windows"][window], headlines=rem_head)
     w_rem["secondary"] = max(0, w["secondary"] - used.get("secondary", 0))
     w_rem["max_pinned"] = max(0, w.get("max_pinned", 3) - used_pinned)
 
     heads, sec, over = scorer.select(reps, window, w_rem)
     carry_heads = []
-    if window in ("morning", "evening") and len(heads) < rem_head and int(w.get("carryover_days", 3)) > 0:
+    if (window == "morning" or is_last) and len(heads) < rem_head and int(w.get("carryover_days", 3)) > 0:
         exclude_evs = {c.get("ev") or c.get("event_id") or c["id"] for c in (classic_heads + heads + sec)}
         carry_heads = _pick_carryover(
             store, today, int(w.get("carryover_days", 3)), rem_head - len(heads),
@@ -336,7 +342,7 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
                     (c["id"], today, window, tier, base_rank + rank, ""))
             store.x("UPDATE item SET assigned=1 WHERE id=?", (c["id"],))
     for c in reps:
-        if c["value_level"] == "low" or window == "evening":
+        if c["value_level"] == "low" or is_last:
             if not store.q("SELECT 1 FROM placement WHERE item_id=?", (c["id"],)):
                 store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)",
                         (c["id"], today, "archive", "archive", 0, ""))

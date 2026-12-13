@@ -821,6 +821,46 @@ def test_run_window_handles_non_gbk_title_on_gbk_stdout(store, monkeypatch):
     assert store.q("SELECT tier FROM placement WHERE item_id=? AND run_date='2026-12-08' AND window='morning'", (id_high,))[0]["tier"] == "headline"
 
 
+def test_r9_single_window_config_and_cli(store, monkeypatch):
+    from datetime import datetime
+    from triage.config import active_windows
+    from triage.web import create_app, current_window
+    from triage import __main__ as cli_main
+
+    w_single = dict(W, active_windows=["evening"])
+    aw = active_windows(w_single)
+    assert list(aw.keys()) == ["evening"]
+    assert aw["evening"]["headlines"] == sum(v["headlines"] for v in W["windows"].values())
+    assert current_window(w_single, datetime(2026, 12, 13, 13, 0)) == (None, None)
+    assert current_window(w_single, datetime(2026, 12, 13, 21, 30)) == ("evening", "2026-12-13")
+
+    c = TestClient(create_app(store, weights=w_single))
+    assert c.get("/").status_code == 200
+    ics = c.get("/reminders.ics").text
+    assert ics.count("BEGIN:VEVENT") == 1
+    assert "triage-evening@local" in ics
+
+    # 18 candidates in single-window mode: 15 headlines + remaining in secondary
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    for idx in range(18):
+        iid = store.add_item("s1", f"https://e.test/sw/{idx}", f"Title {idx}", "2026-12-13T08:00:00", "body " * 20, f"hsw{idx}", 3)
+        store.x(
+            "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 1, 0, 1, "short", 80.0 + idx * 0.1, "high", "c", "w", "i", "[]", 0, 0, 0, 0, "v3.2b", 4, 4),
+        )
+        store.x("UPDATE item SET annotated=1, ai_status='ok' WHERE id=?", (iid,))
+    res = run_window(store, OfflineAnnotator(), "evening", use_samples=False, today="2026-12-13", sources=[], w=w_single)
+    assert res["headlines"] == 15
+    assert res["secondary"] == 3
+
+    monkeypatch.setattr(cli_main, "active_windows", lambda: aw)
+    monkeypatch.setattr("sys.argv", ["triage", "run", "--window", "morning"])
+    with pytest.raises(SystemExit) as ex:
+        cli_main.main()
+    assert ex.value.code == 2
+
+
 
 
 

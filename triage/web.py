@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import merge, pipeline, report as report_mod, scorer
-from .config import DATA_DIR, domain_name, load_weights
+from .config import DATA_DIR, active_windows, domain_name, load_weights
 from .db import Store
 
 TPL = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -39,7 +39,7 @@ def current_window(w, now=None):
     now = now or datetime.now()
     hm = now.strftime("%H:%M")
     best = None
-    for k, v in w["windows"].items():
+    for k, v in active_windows(w).items():
         if v["time"] <= hm:
             best = k
     return (best, now.strftime("%Y-%m-%d")) if best else (None, None)
@@ -56,6 +56,7 @@ def _default_annotator():
 def create_app(store=None, weights=None, annotator=None):
     store = store or Store(DATA_DIR / "triage.db")
     w = weights or load_weights()
+    aw = active_windows(w)
     app = FastAPI(title="个人信息分诊助手")
 
     def enrich(rows):
@@ -164,10 +165,10 @@ def create_app(store=None, weights=None, annotator=None):
         if not window:
             window, date = current_window(w)
         date = date or time.strftime("%Y-%m-%d")
-        if window != "all" and window not in w["windows"]:
+        if window != "all" and window not in aw:
             window = None
-        wcfg = {"label": "今日全部", "minutes": "约 15-20"} if window == "all" else w["windows"].get(window)
-        ctx = {"windows": w["windows"], "window": window, "date": date, "wcfg": wcfg}
+        wcfg = {"label": "今日全部", "minutes": "约 15-20"} if window == "all" else aw.get(window)
+        ctx = {"windows": aw, "window": window, "date": date, "wcfg": wcfg}
         if window:
             heads = fetch_rows(date, window, "headline")
             sec = fetch_rows(date, window, "secondary")
@@ -211,7 +212,7 @@ def create_app(store=None, weights=None, annotator=None):
                 ORDER BY i.id DESC LIMIT 120""", tuple(args))
         items = enrich(rows)
         return TPL.TemplateResponse(request, "archive.html", {
-            "windows": w["windows"], "items": items, "status": status, "q": q.strip(), "date": date.strip(),
+            "windows": aw, "items": items, "status": status, "q": q.strip(), "date": date.strip(),
             "today": time.strftime("%Y-%m-%d"),
         })
 
@@ -224,12 +225,12 @@ def create_app(store=None, weights=None, annotator=None):
                WHERE i.is_rest=1 ORDER BY i.published_at DESC, i.id DESC LIMIT ?""", (limit,))]
         store.log_usage("rest_open", "rest")
         return TPL.TemplateResponse(request, "rest.html", {
-            "windows": w["windows"], "items": items, "budget": budget, "limit": limit, "today": time.strftime("%Y-%m-%d")
+            "windows": aw, "items": items, "budget": budget, "limit": limit, "today": time.strftime("%Y-%m-%d")
         })
 
     @app.post("/submit")
     def submit(url: str = Form(...), title: str = Form(""), text: str = Form(""), window: str = Form("morning"), date: str = Form(None)):
-        win = window if window in w["windows"] else "morning"
+        win = window if window in aw else next(iter(aw))
         ann = annotator or _default_annotator()
         res = pipeline.submit_manual(store, ann, url=url, title=title, text=text, window=win, today=date or time.strftime("%Y-%m-%d"), w=w)
         return JSONResponse(res, status_code=200 if res["ok"] else 400)
@@ -238,7 +239,7 @@ def create_app(store=None, weights=None, annotator=None):
     def report_page(request: Request):
         rows = report_mod.build(store)
         return TPL.TemplateResponse(request, "report.html", {
-            "windows": w["windows"], "rows": rows, "min_sample": report_mod.MIN_SAMPLE, "today": time.strftime("%Y-%m-%d")
+            "windows": aw, "rows": rows, "min_sample": report_mod.MIN_SAMPLE, "today": time.strftime("%Y-%m-%d")
         })
 
     @app.post("/feedback")
@@ -284,7 +285,7 @@ def create_app(store=None, weights=None, annotator=None):
     def ics(request: Request):
         base = str(request.base_url)
         ev = []
-        for k, v in w["windows"].items():
+        for k, v in aw.items():
             hh, mm = v["time"].split(":")
             ev.append(f"BEGIN:VEVENT\r\nUID:triage-{k}@local\r\nDTSTAMP:20260101T000000Z\r\n"
                       f"DTSTART;TZID=Asia/Shanghai:20260101T{hh}{mm}00\r\nRRULE:FREQ=DAILY\r\n"

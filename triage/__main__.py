@@ -4,7 +4,7 @@ import socket
 import sys
 import time
 
-from .config import DATA_DIR
+from .config import DATA_DIR, active_windows
 from .db import Store
 
 
@@ -48,7 +48,7 @@ def main():
     p = argparse.ArgumentParser(prog="triage")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="采集并生成某窗口")
-    r.add_argument("--window", required=True, choices=["morning", "noon", "evening"])
+    r.add_argument("--window", required=True, choices=list(active_windows()))
     r.add_argument("--samples", action="store_true", help="使用 samples/ 样例数据,不联网")
     r.add_argument("--offline", action="store_true", help="不调用大模型,用规则替身(仅测试)")
     r.add_argument("--model", help="指定标注模型,如 gemini:gemini-flash-latest 或 openai:deepseek-chat")

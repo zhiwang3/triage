@@ -26,6 +26,21 @@ def load_weights(path=None):
     return yaml.safe_load(Path(path or ROOT / "config" / "weights.yaml").read_text(encoding="utf-8"))
 
 
+def active_windows(w=None):
+    """返回当前启用的窗口配置；仅启用 1 个窗口时自动汇总全部窗口的头条配额与阅读预算。"""
+    w = w or load_weights()
+    all_wins = w["windows"]
+    names = [k for k in (w.get("active_windows") or all_wins.keys()) if k in all_wins]
+    if not names:
+        names = list(all_wins.keys())
+    out = {k: dict(all_wins[k]) for k in names}
+    if len(out) == 1 and len(all_wins) > 1:
+        only_k = next(iter(out))
+        out[only_k]["headlines"] = sum(int(v["headlines"]) for v in all_wins.values())
+        out[only_k]["minutes"] = str(sum(int(str(v["minutes"]).split("-")[-1]) for v in all_wins.values()))
+    return out
+
+
 def load_goals(path=None):
     return yaml.safe_load(Path(path or ROOT / "config" / "goals.yaml").read_text(encoding="utf-8"))
 

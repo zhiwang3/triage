@@ -1,5 +1,7 @@
 """规则打分、透明解释、对外无负分展示、分级与窗口选择(v3.2b: 原生0-100纯内容评分 + 兼容v3.1历史卡展示)。"""
 
+from .config import active_windows
+
 
 def breakdown(structural, emotional, w, independent_sources=1, relevance=3, depth=3, depth_level="L2"):
     """返回 (total_score, level, parts_list) 以便页面透明展示每一项加减分。"""
@@ -71,18 +73,18 @@ def score(ann, w, independent_sources=1, depth_level="L2"):
     return total, level
 
 
-def eligible(window, level, half_life, pinned=False):
+def eligible(window, level, half_life, pinned=False, is_last_window=False):
     """分级矩阵: 高价值内容(含长半衰期深度好文)可直接进早间/每日精选。"""
     if pinned:
         return True
     if level == "low":
         return False
+    if is_last_window or window == "evening":
+        return True
     if window == "morning":
         return level == "high" or (level == "mid" and half_life == "medium")
     if window == "noon":
         return level == "high" and half_life == "short"
-    if window == "evening":
-        return True
     return False
 
 
@@ -92,9 +94,11 @@ def select(cands, window, w):
     meta_only 或 depth_level=='L0'(仅标题)且未置顶时默认不进头条,只进二级或折叠。
     返回 (headlines, secondary, overflow)。
     """
-    pool = [c for c in cands if eligible(window, c["value_level"], c["half_life"], bool(c.get("pinned")))]
+    aw = active_windows(w)
+    is_last = (window == list(aw)[-1]) if window in aw else (window == "evening")
+    pool = [c for c in cands if eligible(window, c["value_level"], c["half_life"], bool(c.get("pinned")), is_last_window=is_last)]
     pool.sort(key=lambda c: (bool(c.get("pinned")), sort_score(c), c["value_score"], c["published_at"] or ""), reverse=True)
-    n_head = w["windows"][window]["headlines"]
+    n_head = aw[window]["headlines"] if window in aw else w["windows"][window]["headlines"]
     max_pinned = w.get("max_pinned", 3)
     heads, rest, pinned_used = [], [], 0
     for c in pool:

@@ -41,19 +41,21 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
     <input name="url" placeholder="粘贴文章或帖子链接（必填）" required>
     <input name="title" placeholder="标题（选填，留空则自动获取）">
     <textarea name="text" rows="3" placeholder="正文（选填；小红书/公众号等封闭平台抓不到时粘贴此处）"></textarea>
-    <input type="hidden" name="window" value="{{'morning' if window in (None,'all') else window}}">
+    {% set first_win = (windows|list)[0] %}
+    <input type="hidden" name="window" value="{{first_win if window in (None,'all') else window}}">
     <input type="hidden" name="date" value="{{date or ''}}">
     <button type="submit">提交分诊</button> <span id="mmsg" class="tag"></span>
   </form>
 </details>
 
 {% if not window %}
-<p>今天的第一个窗口（早 {{windows.morning.time}}）还没到。也可查看 <a href="/archive">历史/淘汰</a>。</p>
+{% set first_w = windows[first_win] %}
+<p>今天的第一个窗口（{{first_w.label}} {{first_w.time}}）还没到。也可查看 <a href="/archive">历史/淘汰</a>。</p>
 {% else %}
 <p class="tag">{{date}} · {{wcfg.label}} · 预计 {{wcfg.minutes}} 分钟 · 头条 {{heads|length}} 条 · 二级 {{sec|length}} 条{% if over %} · 还有 {{over}} 条未展示（<a href="/archive?status=dropped">查看被淘汰/折叠</a>）{% endif %}</p>
 {% if offline %}<div class="banner">离线样例模式：标签由规则替身生成，未经大模型判断。</div>{% endif %}
 {% for f in fails %}<div class="warn">采集失败：{{f.name}}（{{f.error}}）</div>{% endfor %}
-{% if not generated %}<div class="warn">本窗口尚未生成。请先运行 <code>python -m triage run --window {{'morning' if window=='all' else window}}</code>。</div>
+{% if not generated %}<div class="warn">本窗口尚未生成。请先运行 <code>python -m triage run --window {{first_win if window=='all' else window}}</code>。</div>
 {% elif not heads and not sec %}<p>今天没有值得看的。</p>{% endif %}
 
 {% for c in heads %}
