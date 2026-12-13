@@ -8,19 +8,32 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from .config import coarse_domains, load_goals, normalize_domain
+from .config import active_focus, coarse_domains, load_goals, normalize_domain
 
 PROMPT_VERSION = "v3.2b"
 
 
-def build_system_prompt(goals_cfg=None) -> str:
-    """基于 config/goals.yaml 单一真源拼装 Prompt v3.2b（含 010 文案提纯硬规则）。"""
+def current_prompt_version(goals_cfg=None, today=None) -> str:
+    """无生效近期焦点时维持 v3.2b 口径；有焦点注入时标记为 v3.2b+f 避免混入观察期基准。"""
+    return f"{PROMPT_VERSION}+f" if active_focus(goals_cfg, today) else PROMPT_VERSION
+
+
+def build_system_prompt(goals_cfg=None, today=None) -> str:
+    """基于 config/goals.yaml 单一真源拼装 Prompt v3.2b（含 010 文案提纯硬规则与近期焦点截止过滤）。"""
     g = goals_cfg or load_goals()
     dom_line = " ".join(f"{k}{v}" for k, v in coarse_domains(g).items())
     goals_txt = "\n".join(
         f"  {i}. [{item['id']}] {item['title']}：{item['criteria']}"
         for i, item in enumerate(g["goals"], 1)
     )
+    focus_items = active_focus(g, today)
+    focus_sec = ""
+    if focus_items:
+        focus_txt = "\n".join(
+            f"  - {f['title']}（截止 {f['deadline']}）：{f.get('criteria', '')}"
+            for f in focus_items
+        )
+        focus_sec = f"\n\n【近期焦点（到期前优先，可适当提高 relevance）】\n{focus_txt}"
     mutes_txt = "\n".join(
         f"  - {m['label']}（{m['action']}）：{m['detail']}"
         for m in g["mute_rules"]
@@ -31,7 +44,7 @@ def build_system_prompt(goals_cfg=None) -> str:
 领域粗类编号（仅 4 类）：{dom_line}。
 
 【四条关注目标】
-{goals_txt}
+{goals_txt}{focus_sec}
 
 【显式屏蔽清单（必须果断压低分）】
 {mutes_txt}
@@ -121,7 +134,8 @@ def _is_retryable_error(exc: Exception) -> bool:
 def _build_prompt(source_name, title, text, default_domain, few_shot=""):
     from .fetcher import sample_excerpt
     mem = f"<user_feedback_memory>\n{_escape_fences(few_shot)}\n</user_feedback_memory>\n" if few_shot else ""
-    return (f"{mem}来源:{source_name}(默认领域 {default_domain})\n标题:{_escape_fences(title)}\n"
+    dom_hint = "未指定，请自行判断" if default_domain is None else str(default_domain)
+    return (f"{mem}来源:{source_name}(默认领域 {dom_hint})\n标题:{_escape_fences(title)}\n"
             f"<article>\n{_escape_fences(sample_excerpt(text, 12000))}\n</article>")
 
 
@@ -150,7 +164,7 @@ class GeminiAnnotator:
                     r = self.client.models.generate_content(
                         model=model, contents=prompt,
                         config=types.GenerateContentConfig(
-                            system_instruction=SYSTEM, response_mime_type="application/json",
+                            system_instruction=build_system_prompt(), response_mime_type="application/json",
                             response_schema=Annotation, temperature=0.1))
                     return Annotation.model_validate_json(r.text)
                 except Exception as e:  # noqa
@@ -185,7 +199,7 @@ class OpenAICompatAnnotator:
             "temperature": 0.1,
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": SYSTEM + "\n" + schema_hint},
+                {"role": "system", "content": build_system_prompt() + "\n" + schema_hint},
                 {"role": "user", "content": _build_prompt(source_name, title, text, default_domain, few_shot=few_shot)},
             ],
         }

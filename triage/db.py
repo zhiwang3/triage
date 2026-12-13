@@ -126,7 +126,7 @@ class Store:
             self.x(
                 "INSERT OR REPLACE INTO source(id,name,status,primary_domain,is_primary,purpose,kind,is_rest,pinned) "
                 "VALUES(?,?,?,?,?,?,?,?,?)",
-                (s["id"], s["name"], s["status"], s["primary_domain"], int(s["is_primary"]),
+                (s["id"], s["name"], s["status"], s.get("primary_domain"), int(s["is_primary"]),
                  s.get("purpose", "consume"), s.get("kind", "text"), int(bool(s.get("rest", False))),
                  int(bool(s.get("pinned", False)))))
 

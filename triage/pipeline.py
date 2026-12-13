@@ -69,7 +69,7 @@ def build_few_shot(store, max_pos=4, max_neg=4):
 
 
 def annotate_one(store, annotator, r, text, w, few_shot=""):
-    from .llm import PROMPT_VERSION
+    from .llm import current_prompt_version
     a = annotator.annotate(r["sname"], r["title"], text, r["pd"], few_shot=few_shot)
     dl = r["depth_level"] if "depth_level" in r.keys() and r["depth_level"] else "L2"
     sc, lvl = scorer.score(a, w, depth_level=dl)
@@ -82,7 +82,7 @@ def annotate_one(store, annotator, r, text, w, few_shot=""):
          a.conclusion, a.why, a.implication,
          json.dumps(extractor.key_figures(text), ensure_ascii=False), int(bool(bad)),
          int(a.structural), int(a.emotional), int(annotator.offline),
-         getattr(annotator, "name", ""), PROMPT_VERSION, int(a.relevance), int(a.depth)))
+         getattr(annotator, "name", ""), current_prompt_version(), int(a.relevance), int(a.depth)))
     store.x("UPDATE item SET annotated=1, ai_status='ok', ai_error='' WHERE id=?", (r["id"],))
     return a
 

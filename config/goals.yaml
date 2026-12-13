@@ -54,3 +54,11 @@ mute_rules:
     label: "企业公关秀、大会广告与短期行情口水"
     action: "relevance <= 2, depth <= 2"
     detail: "大会主题演讲、付费墙广告预告、短期股价涨跌评论与情绪化标题党。"
+
+# 近期焦点（有明确截止日期的阶段性关注；留空则保持 v3.2b 纯净口径）
+# 示例：
+# focus:
+#   - title: "Agent 评测基准实践"
+#     criteria: "聚焦真实生产环境 Agent 评估与回归测试框架"
+#     deadline: "2026-12-31"
+focus: []

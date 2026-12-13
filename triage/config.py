@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 
 import yaml
@@ -43,6 +44,20 @@ def active_windows(w=None):
 
 def load_goals(path=None):
     return yaml.safe_load(Path(path or ROOT / "config" / "goals.yaml").read_text(encoding="utf-8"))
+
+
+def active_focus(goals=None, today=None):
+    """返回尚未过期的近期焦点列表（须有 YYYY-MM-DD 格式 deadline 且 >= today）。"""
+    g = goals or load_goals()
+    d = today or time.strftime("%Y-%m-%d")
+    return [f for f in (g.get("focus") or []) if f.get("deadline") and str(f["deadline"]) >= d]
+
+
+def expired_focus(goals=None, today=None):
+    """返回已过期的近期焦点列表，供 /weekly 提示复审。"""
+    g = goals or load_goals()
+    d = today or time.strftime("%Y-%m-%d")
+    return [f for f in (g.get("focus") or []) if f.get("deadline") and str(f["deadline"]) < d]
 
 
 def coarse_domains(goals=None):

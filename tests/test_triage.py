@@ -861,6 +861,39 @@ def test_r9_single_window_config_and_cli(store, monkeypatch):
     assert ex.value.code == 2
 
 
+def test_r4_optional_primary_domain_and_focus_deadline(store, monkeypatch):
+    from triage.config import expired_focus, load_goals
+    from triage import config as cfg_mod, llm
+
+    base_goals = load_goals()
+    empty_goals = dict(base_goals, focus=[])
+    assert llm.build_system_prompt(empty_goals, today="2026-12-13") == llm.SYSTEM
+    assert "近期焦点" not in llm.build_system_prompt(empty_goals, today="2026-12-13")
+    assert llm.current_prompt_version(empty_goals, today="2026-12-13") == "v3.2b"
+
+    mixed_goals = dict(base_goals, focus=[
+        {"title": "ActiveFocus", "criteria": "Agent evals", "deadline": "2026-12-20"},
+        {"title": "OldFocus", "criteria": "Old topic", "deadline": "2026-12-01"},
+    ])
+    sp = llm.build_system_prompt(mixed_goals, today="2026-12-13")
+    assert "ActiveFocus" in sp and "2026-12-20" in sp
+    assert "OldFocus" not in sp
+    assert llm.current_prompt_version(mixed_goals, today="2026-12-13") == "v3.2b+f"
+    assert [f["title"] for f in expired_focus(mixed_goals, today="2026-12-13")] == ["OldFocus"]
+
+    # Source without primary_domain works end-to-end
+    prompt_txt = llm._build_prompt("NoDom", "Title", "Body text", None)
+    assert "默认领域 未指定，请自行判断" in prompt_txt
+
+    monkeypatch.setattr(cfg_mod, "load_goals", lambda path=None: mixed_goals)
+    store.sync_sources([{"id": "nodom", "name": "NoDom", "status": "enabled", "is_primary": False, "purpose": "consume", "kind": "text", "rest": False}])
+    iid = store.add_item("nodom", "https://e.test/nodom/1", "Agent evals guide", "2026-12-13T08:00:00", "agent eval " * 30, "hnodom1", 3)
+    res = run_window(store, OfflineAnnotator(), "morning", use_samples=False, today="2026-12-13", sources=[], w=W)
+    assert res["headlines"] + res["secondary"] >= 1
+    card = store.q("SELECT prompt_version FROM card WHERE item_id=?", (iid,))[0]
+    assert card["prompt_version"] == "v3.2b+f"
+
+
 
 
 
