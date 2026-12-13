@@ -923,6 +923,67 @@ def test_r6_archive_daily_limit_and_search_unbounded(store):
     assert "DroppedItem 00" in search_html
 
 
+def test_r16_r23_weekly_calibration_and_miss_rate(store, monkeypatch):
+    import re
+    from datetime import date
+    from triage import config as cfg_mod, web as web_mod
+
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 3, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    # 2026-W50 is 2026-12-07 .. 2026-12-13
+    dropped_ids = []
+    for idx in range(14):
+        iid = store.add_item("s1", f"https://e.test/wk/d/{idx}", f"WkDrop {idx:02d}", "2026-12-10T08:00:00", "body " * 10, f"hwkd{idx}", 2)
+        store.x(
+            "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 3, 0, 1, "short", 40.0 + idx, "low", "c", "w", "i", "[]", 0, 0, 0, 0, "v3.2b", 2, 2),
+        )
+        tier = "archive" if idx < 10 else "overflow"
+        store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (iid, "2026-12-10", "evening", tier, 0, ""))
+        dropped_ids.append(iid)
+
+    # Weekly pick: medium/long high, plus secondary move_up count
+    pick_id = store.add_item("s1", "https://e.test/wk/pick", "WkLongPick", "2026-12-10T09:00:00", "body " * 20, "hwkp", 5)
+    store.x(
+        "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (pick_id, 3, 1, 1, "long", 88.0, "high", "c", "w", "i", "[]", 0, 1, 0, 0, "v3.2b", 5, 4),
+    )
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (pick_id, "2026-12-11", "morning", "headline", 0, ""))
+
+    sec_id = store.add_item("s1", "https://e.test/wk/sec", "WkSecShort", "2026-12-10T09:30:00", "body " * 20, "hwks", 3)
+    store.x(
+        "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (sec_id, 3, 0, 1, "short", 60.0, "mid", "c", "w", "i", "[]", 0, 0, 0, 0, "v3.2b", 3, 3),
+    )
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (sec_id, "2026-12-11", "evening", "secondary", 0, ""))
+    store.add_feedback(sec_id, "move_up")
+
+    monkeypatch.setattr(web_mod, "expired_focus", lambda today=None: [{"title": "StaleFocus", "deadline": "2026-12-01", "criteria": "expired"}])
+    c = TestClient(web_mod.create_app(store, W))
+    h1 = c.get("/weekly?week=2026-W50").text
+    h2 = c.get("/weekly?week=2026-W50").text
+    s1_ids = re.findall(r'id="fb-(\d+)"', h1)
+    s2_ids = re.findall(r'id="fb-(\d+)"', h2)
+    assert len(s1_ids) == 10 and s1_ids == s2_ids
+    assert "WkLongPick" in h1 and "WkSecShort" not in h1
+    assert "暂无反馈" in h1
+    assert "StaleFocus" in h1
+    assert "1 次" in h1
+
+    # Feedback on two sampled items: 1 move_up + 1 not_needed => 50% (1/2)
+    assert c.post("/feedback", data={"item_id": int(s1_ids[0]), "kind": "move_up"}).json()["ok"]
+    assert c.post("/feedback", data={"item_id": int(s1_ids[1]), "kind": "not_needed"}).json()["ok"]
+    h3 = c.get("/weekly?week=2026-W50").text
+    assert "50%（1/2" in h3
+
+    # Invalid week falls back to current ISO week
+    iso = date.today().isocalendar()
+    cur_week = f"{iso[0]}-W{iso[1]:02d}"
+    assert cur_week in c.get("/weekly?week=2026-W99").text
+
+
 
 
 

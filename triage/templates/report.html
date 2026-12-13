@@ -10,6 +10,7 @@ th,td{border:1px solid #e3e3dc;padding:8px 10px;text-align:left}th{background:#f
 <h2>信息源价值评估 · {{today}}</h2>
 <nav><a href="/?window=all">今日全部</a> {% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
 <a href="/archive">历史/淘汰</a>
+<a href="/weekly">周校准</a>
 <a href="/rest">休息区</a>
 <a href="/report" class="on">来源评估</a>
 <a href="/reminders.ics">日历提醒</a></nav>

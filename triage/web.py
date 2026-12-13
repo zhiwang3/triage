@@ -1,7 +1,10 @@
+import hashlib
 import json
 import os
+import random
+import re
 import time
-from datetime import datetime
+from datetime import date as date_cls, datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
@@ -9,7 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import merge, pipeline, report as report_mod, scorer
-from .config import DATA_DIR, active_windows, domain_name, load_weights
+from .config import DATA_DIR, active_windows, domain_name, expired_focus, load_weights
 from .db import Store
 
 TPL = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -43,6 +46,20 @@ def current_window(w, now=None):
         if v["time"] <= hm:
             best = k
     return (best, now.strftime("%Y-%m-%d")) if best else (None, None)
+
+
+def _parse_iso_week(week: str):
+    """解析 YYYY-Www 格式的 ISO 周；非法或缺省时回退到当前周。"""
+    m = re.fullmatch(r"(\d{4})-W(\d{2})", (week or "").strip())
+    if m:
+        try:
+            monday = date_cls.fromisocalendar(int(m.group(1)), int(m.group(2)), 1)
+            return f"{m.group(1)}-W{m.group(2)}", monday
+        except ValueError:
+            pass
+    iso = date_cls.today().isocalendar()
+    monday = date_cls.fromisocalendar(iso[0], iso[1], 1)
+    return f"{iso[0]}-W{iso[1]:02d}", monday
 
 
 def _default_annotator():
@@ -229,6 +246,60 @@ def create_app(store=None, weights=None, annotator=None):
         return TPL.TemplateResponse(request, "archive.html", {
             "windows": aw, "items": items, "status": status, "q": q_clean, "date": date_clean,
             "hidden_count": hidden_count, "daily_limit": limit, "today": time.strftime("%Y-%m-%d"),
+        })
+
+    @app.get("/weekly", response_class=HTMLResponse)
+    def weekly(request: Request, week: str = ""):
+        """R16/R23 周度校准页: 展示长半衰期周精选、淘汰/溢出固定抽查样本、周漏看率与过期焦点。"""
+        week_str, monday = _parse_iso_week(week)
+        sunday = monday + timedelta(days=6)
+        start_date, end_date = monday.strftime("%Y-%m-%d"), sunday.strftime("%Y-%m-%d")
+        prev_iso = (monday - timedelta(days=7)).isocalendar()
+        next_iso = (monday + timedelta(days=7)).isocalendar()
+        prev_week = f"{prev_iso[0]}-W{prev_iso[1]:02d}"
+        next_week = f"{next_iso[0]}-W{next_iso[1]:02d}"
+
+        pick_rows = store.q(
+            """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,i.annotated,
+                      i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
+                      s.name sname,s.is_primary,s.pinned,p.run_date,p.window pwin,p.tier,c.*
+               FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id
+               JOIN card c ON c.item_id=i.id
+               WHERE p.run_date BETWEEN ? AND ? AND p.tier IN ('headline','secondary')
+                 AND c.half_life IN ('medium','long') AND i.is_rest=0
+               ORDER BY i.id DESC""", (start_date, end_date))
+        picks = [x for x in enrich(pick_rows) if x.get("value_level") == "high" or x.get("my_fb_kind") == "worth"]
+        picks.sort(key=lambda x: (x.get("disp_score") or 0, x.get("value_score") or 0), reverse=True)
+        picks = picks[:10]
+
+        dropped_rows = store.q(
+            """SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,i.annotated,
+                      i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
+                      s.name sname,s.is_primary,s.pinned,p.run_date,p.window pwin,p.tier,c.*
+               FROM placement p JOIN item i ON i.id=p.item_id JOIN source s ON s.id=i.source_id
+               LEFT JOIN card c ON c.item_id=i.id
+               WHERE p.run_date BETWEEN ? AND ? AND p.tier IN ('archive','overflow') AND i.is_rest=0
+               ORDER BY i.id ASC""", (start_date, end_date))
+        seed = int(hashlib.sha256(week_str.encode("utf-8")).hexdigest()[:16], 16)
+        sample_rows = random.Random(seed).sample(list(dropped_rows), min(10, len(dropped_rows)))
+        sample_items = enrich(sample_rows)
+        miss_fb_total = sum(1 for x in sample_items if x.get("my_fb_kind"))
+        miss_hit = sum(1 for x in sample_items if x.get("my_fb_kind") in ("worth", "move_up"))
+        miss_rate_pct = round(miss_hit / miss_fb_total * 100) if miss_fb_total else 0
+
+        sec_ids = [r["item_id"] for r in store.q(
+            "SELECT DISTINCT item_id FROM placement WHERE run_date BETWEEN ? AND ? AND tier='secondary'",
+            (start_date, end_date))]
+        sec_fb = store.latest_feedback_map(sec_ids)
+        sec_move_up = sum(1 for v in sec_fb.values() if v.get("kind") == "move_up")
+
+        return TPL.TemplateResponse(request, "weekly.html", {
+            "windows": aw, "week": week_str, "start_date": start_date, "end_date": end_date,
+            "prev_week": prev_week, "next_week": next_week,
+            "picks": picks, "sample_items": sample_items,
+            "miss_fb_total": miss_fb_total, "miss_hit": miss_hit, "miss_rate_pct": miss_rate_pct,
+            "sec_move_up": sec_move_up, "expired_focus": expired_focus(today=time.strftime("%Y-%m-%d")),
+            "today": time.strftime("%Y-%m-%d"),
         })
 
     @app.get("/rest", response_class=HTMLResponse)

@@ -31,6 +31,7 @@ details.manual input,details.manual textarea{width:100%;box-sizing:border-box;ma
   <a href="/?window=all&date={{date}}" class="{{'on' if window=='all'}}">今日全部</a>
   {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{date}}" class="{{'on' if k==window}}">{{v.label}} {{v.time}}</a>{% endfor %}
   <a href="/archive">历史/淘汰</a>
+  <a href="/weekly">周校准</a>
   <a href="/rest">休息区</a>
   <a href="/report">来源评估</a>
   <a href="/reminders.ics">日历提醒</a>
