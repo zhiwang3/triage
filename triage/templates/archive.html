@@ -50,6 +50,9 @@ nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
+{% if hidden_count %}
+<p class="tag">今日淘汰区按分值展示前 {{daily_limit}} 条，另有 {{hidden_count}} 条未展示（可用关键词搜索查看）。</p>
+{% endif %}
 
 <script>
 function renderFb(id, label, fbId, kind, reason){

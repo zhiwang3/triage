@@ -191,29 +191,44 @@ def create_app(store=None, weights=None, annotator=None):
         """历史与淘汰透明页:让用户随时核查被淘汰/折叠的条目及具体打分拆解,建立对 AI 判断的信任。"""
         where = ["i.is_rest=0"]
         args = []
+        q_clean = q.strip()
+        date_clean = date.strip()
+        daily_limited = (status == "dropped" and not q_clean)
+        if daily_limited and not date_clean:
+            date_clean = time.strftime("%Y-%m-%d")
         if status == "dropped":
             where.append("(p.tier IN ('archive','overflow','merged') OR p.tier IS NULL)")
         elif status == "shown":
             where.append("p.tier IN ('headline','secondary')")
-        if date.strip():
+        if date_clean:
             where.append("(p.run_date=? OR substr(i.fetched_at,1,10)=?)")
-            args.extend([date.strip(), date.strip()])
-        if q.strip():
-            like = f"%{q.strip()}%"
+            args.extend([date_clean, date_clean])
+        if q_clean:
+            like = f"%{q_clean}%"
             where.append("(i.title LIKE ? OR COALESCE(c.conclusion,'') LIKE ? OR s.name LIKE ?)")
             args.extend([like, like, like])
+        where_sql = " AND ".join(where)
+        limit = int(w.get("archive_daily_limit", 20)) if daily_limited else 120
+        order_sql = "COALESCE(c.value_score, -1) DESC, i.id DESC" if daily_limited else "i.id DESC"
+        hidden_count = 0
+        if daily_limited:
+            total = store.q(
+                f"""SELECT COUNT(*) n FROM item i JOIN source s ON s.id=i.source_id
+                    LEFT JOIN card c ON c.item_id=i.id LEFT JOIN placement p ON p.item_id=i.id
+                    WHERE {where_sql}""", tuple(args))[0]["n"]
+            hidden_count = max(0, total - limit)
         rows = store.q(
             f"""SELECT i.id,i.title,i.url,i.read_minutes,i.kind,i.meta_only,i.fetched_at,i.annotated,
                        i.depth_level,i.depth_reason,i.ai_status,i.ai_error,COALESCE(i.event_id,i.id) ev,
                        s.name sname,s.is_primary,s.pinned,p.run_date,p.window pwin,p.tier,c.*
                 FROM item i JOIN source s ON s.id=i.source_id
                 LEFT JOIN card c ON c.item_id=i.id LEFT JOIN placement p ON p.item_id=i.id
-                WHERE {' AND '.join(where)}
-                ORDER BY i.id DESC LIMIT 120""", tuple(args))
+                WHERE {where_sql}
+                ORDER BY {order_sql} LIMIT ?""", tuple(args) + (limit,))
         items = enrich(rows)
         return TPL.TemplateResponse(request, "archive.html", {
-            "windows": aw, "items": items, "status": status, "q": q.strip(), "date": date.strip(),
-            "today": time.strftime("%Y-%m-%d"),
+            "windows": aw, "items": items, "status": status, "q": q_clean, "date": date_clean,
+            "hidden_count": hidden_count, "daily_limit": limit, "today": time.strftime("%Y-%m-%d"),
         })
 
     @app.get("/rest", response_class=HTMLResponse)

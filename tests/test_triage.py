@@ -894,6 +894,35 @@ def test_r4_optional_primary_domain_and_focus_deadline(store, monkeypatch):
     assert card["prompt_version"] == "v3.2b+f"
 
 
+def test_r6_archive_daily_limit_and_search_unbounded(store):
+    import time
+    from triage.web import create_app
+
+    today = time.strftime("%Y-%m-%d")
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False, "pinned": False}])
+    for idx in range(25):
+        iid = store.add_item("s1", f"https://e.test/arch/{idx}", f"DroppedItem {idx:02d}", f"{today}T08:00:00", "body " * 10, f"ha{idx}", 2)
+        store.x(
+            "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 1, 0, 1, "short", 30.0 + idx, "low", "c", "w", "i", "[]", 0, 0, 0, 0, "v3.2b", 2, 2),
+        )
+        store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (iid, today, "archive", "archive", 0, ""))
+
+    c = TestClient(create_app(store, dict(W, archive_daily_limit=20)))
+    html = c.get("/archive?status=dropped").text
+    assert html.count('class="card"') == 20
+    assert "另有 5 条未展示" in html
+    # Highest score (30+24=54 -> DroppedItem 24) shown, lowest (DroppedItem 00) hidden
+    assert "DroppedItem 24" in html
+    assert "DroppedItem 00" not in html
+
+    # Keyword search is not capped at 20
+    search_html = c.get("/archive?status=dropped&q=DroppedItem").text
+    assert search_html.count('class="card"') == 25
+    assert "DroppedItem 00" in search_html
+
+
 
 
 
