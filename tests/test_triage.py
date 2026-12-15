@@ -1035,8 +1035,10 @@ def test_bili_wbi_feed_cache_and_risk_guard(monkeypatch):
         def get(self, url, **kw):
             if "nav" in url:
                 return _Resp(200, {"code": 0, "data": {"wbi_img": {"img_url": "https://x/abc.png", "sub_url": "https://x/def.png"}}})
-            calls["feed"] += 1
-            return _Resp(200, {"code": 0, "data": {"items": raw_items, "has_more": False}})
+            if "feed/all" in url:
+                calls["feed"] += 1
+                return _Resp(200, {"code": 0, "data": {"items": raw_items, "has_more": False}})
+            return _Resp(200, {"code": 0, "data": {}})
 
     secret = "SESSDATA=super_secret_cookie_token_123"
     monkeypatch.setenv("BILIBILI_COOKIE", secret)
@@ -1069,6 +1071,85 @@ def test_bili_wbi_feed_cache_and_risk_guard(monkeypatch):
     monkeypatch.delenv("BILIBILI_COOKIE", raising=False)
     with pytest.raises(RuntimeError, match="BILIBILI_COOKIE"):
         fetcher.fetch_source(s_a, w_test, bili_cache={})
+
+
+def test_bili_caption_l2_upgrade_and_skip_urls(store, monkeypatch):
+    from datetime import datetime, timezone
+    from triage import fetcher
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    feed_items = [
+        {"modules": {"module_author": {"mid": 143619, "pub_ts": now_ts}, "module_dynamic": {"major": {"archive": {"bvid": "BV1cap111111", "title": "有字幕视频", "desc": "短简介"}}}}},
+        {"modules": {"module_author": {"mid": 143619, "pub_ts": now_ts - 60}, "module_dynamic": {"major": {"archive": {"bvid": "BV1nosub2222", "title": "无字幕视频", "desc": "这是一段无字幕的视频简介，长度足够成为一级内容。"}}}}},
+    ]
+    sub_calls = []
+
+    class _Resp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    class _CapClient:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, params=None, **kw):
+            if "nav" in url:
+                return _Resp(200, {"code": 0, "data": {"wbi_img": {"img_url": "https://x/abc.png", "sub_url": "https://x/def.png"}}})
+            if "feed/all" in url:
+                return _Resp(200, {"code": 0, "data": {"items": feed_items, "has_more": False}})
+            if "web-interface/view" in url:
+                bvid = params["bvid"]
+                sub_calls.append(("view", bvid))
+                return _Resp(200, {"code": 0, "data": {"aid": 11, "cid": 22, "desc": "完整简介內容"}})
+            if "player/wbi/v2" in url:
+                sub_calls.append(("player", params.get("aid")))
+                # When first video (BV1cap111111) is queried, return ai-zh + zh-CN; for second, return empty
+                if len([x for x in sub_calls if x[0] == "player"]) == 1:
+                    return _Resp(200, {"code": 0, "data": {"subtitle": {"subtitles": [
+                        {"lan": "ai-zh", "subtitle_url": "//aisub.test/ai.json"},
+                        {"lan": "zh-CN", "subtitle_url": "//aisub.test/cc.json"},
+                    ]}}})
+                return _Resp(200, {"code": 0, "data": {"subtitle": {"subtitles": []}}})
+            if "aisub.test/cc.json" in url:
+                return _Resp(200, {"body": [{"content": "半導體產業鏈深度解析與國產替代邏輯 " * 15}]})
+            if "aisub.test/ai.json" in url:
+                return _Resp(200, {"body": [{"content": "AI字幕"}]})
+            raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setenv("BILIBILI_COOKIE", "SESSDATA=ok")
+    monkeypatch.setattr(fetcher.httpx, "Client", _CapClient)
+    src = [{"id": "b1", "name": "B1", "status": "enabled", "is_primary": False, "purpose": "research", "kind": "video",
+            "channel": {"type": "bilibili_space", "uid": "143619", "url": "https://space.bilibili.com/143619"}}]
+    w_test = dict(W, max_age_days=7, bilibili_gap=0.0, bilibili_feed_pages=1)
+    r = run_window(store, OfflineAnnotator(), "evening", use_samples=False, today="2026-12-15", sources=src, w=w_test)
+    assert r["new"] == 2
+    rows = {x["url"]: x for x in store.q("SELECT url, depth_level, depth_reason, meta_only, summary_text FROM item")}
+    cap_row = rows["https://www.bilibili.com/video/BV1cap111111"]
+    nosub_row = rows["https://www.bilibili.com/video/BV1nosub2222"]
+    assert cap_row["depth_level"] == "L2" and cap_row["depth_reason"] == "视频公开字幕" and cap_row["meta_only"] == 0
+    assert "半导体产业链" in cap_row["summary_text"] and "AI字幕" not in cap_row["summary_text"]
+    assert nosub_row["depth_level"] == "L1" and nosub_row["meta_only"] == 1
+
+    # Existing URLs in skip_urls do not trigger view/player caption requests
+    before_calls = len(sub_calls)
+    known = store.existing_urls()
+    fetcher.fetch_source(src[0], w_test, skip_urls=known, bili_cache={})
+    assert len(sub_calls) == before_calls
 
 
 

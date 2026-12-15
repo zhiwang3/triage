@@ -60,7 +60,8 @@ def _bili_check_risk(resp, payload=None, label=""):
 
 
 def _bili_sign_wbi(params: dict, img_key: str, sub_key: str, wts: int | None = None) -> dict:
-    mixin = "".join((img_key + sub_key)[i] for i in _BILI_MIXIN_TAB)[:32]
+    raw = img_key + sub_key
+    mixin = "".join(raw[i] for i in _BILI_MIXIN_TAB if i < len(raw))[:32]
     signed = dict(params, wts=round(time.time()) if wts is None else int(wts))
     clean = {k: "".join(c for c in str(v) if c not in "!'()*") for k, v in sorted(signed.items())}
     query = urllib.parse.urlencode(clean)
@@ -135,6 +136,93 @@ def fetch_bilibili_following(client, max_age_days=7, max_pages=2, gap=1.5, now=N
             break
         offset = str(data["offset"])
     return merged
+
+
+def _bili_sub_prio(s: dict) -> tuple[int, int]:
+    lan = (s.get("lan") or "").lower()
+    is_ai = 1 if lan.startswith("ai-") else 0
+    lang_rank = 0 if "zh" in lan else (1 if lan.startswith("en") else 2)
+    return (is_ai, lang_rank)
+
+
+def fetch_bilibili_transcript(bvid, client=None, wbi_keys=None, gap=2.0):
+    """获取 B 站视频简介与 CC/AI 字幕；遇风控立即抛 BilibiliRiskError，其余异常优雅降级。"""
+    if not bvid:
+        return "", "", ""
+
+    def _run(cli, keys):
+        rv = cli.get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bvid})
+        jv = rv.json() if "json" in rv.headers.get("content-type", "") else {}
+        _bili_check_risk(rv, jv, f"view:{bvid}")
+        rv.raise_for_status()
+        vdata = jv.get("data") or {}
+        aid, cid = vdata.get("aid"), vdata.get("cid")
+        desc = to_simplified((vdata.get("desc") or "").strip())
+        if not aid or not cid:
+            return "", "", desc
+        if gap > 0:
+            time.sleep(gap)
+        img_k, sub_k = keys or _bili_wbi_keys(cli)
+        params = _bili_sign_wbi({"aid": aid, "cid": cid}, img_k, sub_k)
+        rp = cli.get(
+            "https://api.bilibili.com/x/player/wbi/v2",
+            params=params,
+            headers={"Referer": f"https://www.bilibili.com/video/{bvid}"},
+        )
+        jp = rp.json() if "json" in rp.headers.get("content-type", "") else {}
+        _bili_check_risk(rp, jp, f"player_v2:{bvid}")
+        rp.raise_for_status()
+        subs = (((jp.get("data") or {}).get("subtitle") or {}).get("subtitles") or [])
+        cands = sorted([s for s in subs if s.get("subtitle_url")], key=_bili_sub_prio)
+        if not cands:
+            return "", "", desc
+        s_url = cands[0]["subtitle_url"]
+        if s_url.startswith("//"):
+            s_url = "https:" + s_url
+        if gap > 0:
+            time.sleep(min(1.0, gap))
+        rs = cli.get(s_url)
+        rs.raise_for_status()
+        body = (rs.json() if "json" in rs.headers.get("content-type", "") else {}).get("body") or []
+        txt = to_simplified(" ".join((seg.get("content") or "").strip() for seg in body if seg.get("content")))
+        if len(txt) >= 120:
+            return txt, "bili_caption", desc
+        return "", "", desc
+
+    try:
+        if client is not None:
+            return _run(client, wbi_keys)
+        cookie = _bili_cookie()
+        if not cookie:
+            return "", "", ""
+        with httpx.Client(headers=_bili_headers(cookie), timeout=15.0, follow_redirects=True) as cli:
+            return _run(cli, wbi_keys)
+    except BilibiliRiskError:
+        raise
+    except Exception:
+        return "", "", ""
+
+
+def _enrich_bilibili_transcripts(items, client, wbi_keys, gap=2.0, skip_urls=None):
+    for it in items:
+        if skip_urls and it.get("url") in skip_urls:
+            continue
+        bvid = it.get("bvid") or ""
+        if not bvid:
+            m = re.search(r"(BV1[0-9A-Za-z]{9})", it.get("url") or "")
+            bvid = m.group(1) if m else ""
+        if not bvid:
+            continue
+        if gap > 0:
+            time.sleep(gap)
+        tr, tag, desc = fetch_bilibili_transcript(bvid, client=client, wbi_keys=wbi_keys, gap=gap)
+        base_desc = desc if len(desc) > len(it.get("text") or "") else (it.get("text") or "")
+        if tr:
+            it["text"] = f"{base_desc}\n\n[视频字幕]\n{tr}".strip() if base_desc else tr
+            it["has_transcript"] = True
+            it["transcript_source"] = tag
+        elif base_desc:
+            it["text"] = base_desc
 
 
 def to_simplified(text):
@@ -358,7 +446,22 @@ def fetch_source(src, w, use_samples=False, skip_urls=None, bili_cache=None):
                     cache["_error"] = e
                     raise
             uid = _bili_uid(ch)
-            return list((cache.get("by_mid") or {}).get(uid, []))[:limit]
+            items = [dict(x) for x in (cache.get("by_mid") or {}).get(uid, [])[:limit]]
+            need_sub = [it for it in items if not (skip_urls and it.get("url") in skip_urls)]
+            if need_sub:
+                cookie = _bili_cookie()
+                if not cookie:
+                    err = RuntimeError("未设置环境变量 BILIBILI_COOKIE，无法采集 B 站源")
+                    cache["_error"] = err
+                    raise err
+                gap = float(w.get("bilibili_gap", 2.0))
+                try:
+                    with httpx.Client(headers=_bili_headers(cookie), timeout=15.0, follow_redirects=True) as client:
+                        _enrich_bilibili_transcripts(items, client, cache.get("wbi_keys"), gap=gap, skip_urls=skip_urls)
+                except BilibiliRiskError as e:
+                    cache["_error"] = e
+                    raise
+            return items
         if ch_type in ("rss", "youtube_rss", "podcast_rss"):
             items = parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only, skip_urls=skip_urls)
             if ch_type == "youtube_rss":
