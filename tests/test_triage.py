@@ -984,6 +984,93 @@ def test_r16_r23_weekly_calibration_and_miss_rate(store, monkeypatch):
     assert cur_week in c.get("/weekly?week=2026-W99").text
 
 
+def test_bili_wbi_feed_cache_and_risk_guard(monkeypatch):
+    from datetime import datetime, timezone
+    from triage import fetcher
+
+    # Deterministic WBI signature
+    s1 = fetcher._bili_sign_wbi({"aid": 100, "cid": 200}, "abcdef0123456789abcdef0123456789", "fedcba9876543210fedcba9876543210", wts=1700000000)
+    s2 = fetcher._bili_sign_wbi({"cid": 200, "aid": 100}, "abcdef0123456789abcdef0123456789", "fedcba9876543210fedcba9876543210", wts=1700000000)
+    assert s1["w_rid"] == s2["w_rid"] and len(s1["w_rid"]) == 32
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    recent_ts = int(datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc).timestamp())
+    old_ts = int(datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc).timestamp())
+    raw_items = [
+        {"modules": {"module_author": {"mid": 143619, "pub_ts": recent_ts}, "module_dynamic": {"major": {"archive": {"bvid": "BV1aaa111111", "title": "新半導體", "desc": "介紹"}}}}},
+        {"modules": {"module_author": {"mid": 143619, "pub_ts": old_ts}, "module_dynamic": {"major": {"archive": {"bvid": "BV1old222222", "title": "旧视频", "desc": ""}}}}},
+        {"modules": {"module_author": {"mid": 36882126, "pub_ts": recent_ts}, "module_dynamic": {"major": {"archive": {"bvid": "BV1bbb333333", "title": "政策研究", "desc": "摘要"}}}}},
+    ]
+    grouped = fetcher.parse_bilibili_feed_items(raw_items, max_age_days=7, now=now)
+    assert [x["bvid"] for x in grouped["143619"]] == ["BV1aaa111111"]
+    assert grouped["143619"][0]["title"] == "新半导体"
+    assert grouped["36882126"][0]["url"] == "https://www.bilibili.com/video/BV1bbb333333"
+
+    # Multiple bilibili_space sources share bili_cache -> single feed/all call
+    calls = {"feed": 0}
+
+    class _Resp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    class _FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, **kw):
+            if "nav" in url:
+                return _Resp(200, {"code": 0, "data": {"wbi_img": {"img_url": "https://x/abc.png", "sub_url": "https://x/def.png"}}})
+            calls["feed"] += 1
+            return _Resp(200, {"code": 0, "data": {"items": raw_items, "has_more": False}})
+
+    secret = "SESSDATA=super_secret_cookie_token_123"
+    monkeypatch.setenv("BILIBILI_COOKIE", secret)
+    monkeypatch.setattr(fetcher.httpx, "Client", _FakeClient)
+    w_test = dict(W, max_age_days=365, bilibili_gap=0.0, bilibili_feed_pages=1)
+    cache = {}
+    s_a = {"id": "a", "channel": {"type": "bilibili_space", "uid": "143619", "url": "https://space.bilibili.com/143619"}}
+    s_b = {"id": "b", "channel": {"type": "bilibili_space", "url": "https://space.bilibili.com/36882126"}}
+    res_a = fetcher.fetch_source(s_a, w_test, bili_cache=cache)
+    res_b = fetcher.fetch_source(s_b, w_test, bili_cache=cache)
+    assert calls["feed"] == 1
+    assert len(res_a) == 2 and len(res_b) == 1
+
+    # Risk-control 412 aborts immediately and never leaks cookie
+    class _RiskClient(_FakeClient):
+        def get(self, url, **kw):
+            if "nav" in url:
+                return _Resp(200, {"code": 0, "data": {"wbi_img": {"img_url": "https://x/abc.png", "sub_url": "https://x/def.png"}}})
+            return _Resp(412, {"code": -412, "message": "banned"})
+
+    monkeypatch.setattr(fetcher.httpx, "Client", _RiskClient)
+    risk_cache = {}
+    with pytest.raises(fetcher.BilibiliRiskError) as ex:
+        fetcher.fetch_source(s_a, w_test, bili_cache=risk_cache)
+    assert secret not in str(ex.value) and "super_secret" not in str(ex.value)
+    with pytest.raises(fetcher.BilibiliRiskError):
+        fetcher.fetch_source(s_b, w_test, bili_cache=risk_cache)
+
+    # Missing cookie fails cleanly
+    monkeypatch.delenv("BILIBILI_COOKIE", raising=False)
+    with pytest.raises(RuntimeError, match="BILIBILI_COOKIE"):
+        fetcher.fetch_source(s_a, w_test, bili_cache={})
+
+
 
 
 

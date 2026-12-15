@@ -212,15 +212,18 @@ def run_window(store, annotator, window, use_samples=False, force=False, today=N
     known_urls = store.existing_urls()
     texts, report = {}, {"failed": [], "new": 0, "annotate_failed": 0}
 
+    bili_cache = {}
     for s in sources:
         if s["status"] != "enabled":
             continue
         ch_type = s["channel"]["type"]
-        kind = s.get("kind", "video" if ch_type == "youtube_rss" else "podcast" if ch_type == "podcast_rss" else "text")
-        meta_only = ch_type in ("youtube_rss", "podcast_rss")
+        kind = s.get("kind", "video" if ch_type in ("youtube_rss", "bilibili_space") else "podcast" if ch_type == "podcast_rss" else "text")
+        meta_only = ch_type in ("youtube_rss", "podcast_rss", "bilibili_space")
         is_rest = bool(s.get("rest", False))
         try:
-            items = fetcher.fetch_source(s, w, use_samples, skip_urls=known_urls)
+            items = (fetcher.fetch_source(s, w, use_samples, skip_urls=known_urls, bili_cache=bili_cache)
+                     if ch_type == "bilibili_space"
+                     else fetcher.fetch_source(s, w, use_samples, skip_urls=known_urls))
             n = 0
             for it in items:
                 text, h, mins = fetcher.item_fields(it)

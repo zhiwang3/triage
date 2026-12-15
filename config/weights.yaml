@@ -17,6 +17,8 @@ rest_limit: 10
 archive_daily_limit: 20
 max_age_days: 7
 per_source_limit: 8
+bilibili_gap: 2.0
+bilibili_feed_pages: 2
 max_annotate_per_run: 12
 annotate_delay: 4.5
 carryover_days: 3            # 中/长半衰期 high 超配额保留天数

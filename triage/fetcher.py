@@ -1,8 +1,10 @@
 """采集:仅官方公开渠道(RSS / 官网列表页 / YouTube RSS / 播客 RSS),不模拟登录、不绕过付费墙。"""
 import hashlib
 import html as html_mod
+import os
 import re
 import time
+import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
@@ -11,9 +13,128 @@ import feedparser
 import httpx
 from bs4 import BeautifulSoup
 
+from . import config as _cfg  # ensure .env is loaded
 from .config import ROOT
 
 UA = {"User-Agent": "Mozilla/5.0 (personal-triage-assistant; read-only)"}
+_BILI_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+_BILI_MIXIN_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+    27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+    37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+    22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52,
+]
+_BILI_RISK_CODES = {-352, -799, -403, -412, -101}
+
+
+class BilibiliRiskError(RuntimeError):
+    """B 站风控或登录态异常，触发立即停抓且绝不泄露凭据。"""
+
+
+def _bili_cookie() -> str:
+    return os.environ.get("BILIBILI_COOKIE", "").strip().strip("'\"")
+
+
+def _bili_headers(cookie: str, referer: str = "https://t.bilibili.com/") -> dict:
+    return {
+        "User-Agent": _BILI_UA,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": referer,
+        "Cookie": cookie,
+    }
+
+
+def _bili_uid(ch: dict) -> str:
+    uid = str(ch.get("uid") or "").strip()
+    if uid:
+        return uid
+    m = re.search(r"space\.bilibili\.com/(\d+)", ch.get("url") or "")
+    return m.group(1) if m else ""
+
+
+def _bili_check_risk(resp, payload=None, label=""):
+    if resp.status_code in (412, 429):
+        raise BilibiliRiskError(f"B站风控停抓 [{label}] HTTP {resp.status_code}")
+    if isinstance(payload, dict) and payload.get("code") in _BILI_RISK_CODES:
+        raise BilibiliRiskError(f"B站风控停抓 [{label}] code={payload.get('code')}")
+
+
+def _bili_sign_wbi(params: dict, img_key: str, sub_key: str, wts: int | None = None) -> dict:
+    mixin = "".join((img_key + sub_key)[i] for i in _BILI_MIXIN_TAB)[:32]
+    signed = dict(params, wts=round(time.time()) if wts is None else int(wts))
+    clean = {k: "".join(c for c in str(v) if c not in "!'()*") for k, v in sorted(signed.items())}
+    query = urllib.parse.urlencode(clean)
+    clean["w_rid"] = hashlib.md5((query + mixin).encode()).hexdigest()
+    return clean
+
+
+def _bili_wbi_keys(client) -> tuple[str, str]:
+    r = client.get("https://api.bilibili.com/x/web-interface/nav")
+    j = r.json() if "json" in r.headers.get("content-type", "") else {}
+    _bili_check_risk(r, j, "nav")
+    r.raise_for_status()
+    wbi = (j.get("data") or {}).get("wbi_img") or {}
+    img_url, sub_url = wbi.get("img_url") or "", wbi.get("sub_url") or ""
+    if not img_url or not sub_url:
+        raise BilibiliRiskError(f"B站 nav 未返回 WBI 密钥 (code={j.get('code')})")
+    return img_url.rsplit("/", 1)[-1].split(".")[0], sub_url.rsplit("/", 1)[-1].split(".")[0]
+
+
+def parse_bilibili_feed_items(items, max_age_days=7, now=None):
+    """解析 feed/all?type=video 返回列表，按 UP 主 mid 分组并过滤超龄条目。"""
+    now = now or datetime.now(timezone.utc)
+    by_mid = {}
+    for it in items or []:
+        mod = it.get("modules") or {}
+        author = mod.get("module_author") or {}
+        mid = str(author.get("mid") or "").strip()
+        pub_ts = int(author.get("pub_ts") or 0)
+        ts = datetime.fromtimestamp(pub_ts, tz=timezone.utc) if pub_ts else None
+        if ts and max_age_days and now - ts > timedelta(days=max_age_days):
+            continue
+        arc = ((mod.get("module_dynamic") or {}).get("major") or {}).get("archive") or {}
+        bvid = (arc.get("bvid") or "").strip()
+        title = (arc.get("title") or "").strip()
+        if not mid or not bvid or not title:
+            continue
+        desc = (arc.get("desc") or "").strip()
+        by_mid.setdefault(mid, []).append({
+            "url": f"https://www.bilibili.com/video/{bvid}",
+            "title": to_simplified(title),
+            "text": to_simplified(desc),
+            "published_at": ts.isoformat() if ts else None,
+            "bvid": bvid,
+        })
+    return by_mid
+
+
+def fetch_bilibili_following(client, max_age_days=7, max_pages=2, gap=1.5, now=None):
+    """通过单次（最多翻 max_pages 页）关注动态视频流拉取全量已关注 UP 视频。"""
+    now = now or datetime.now(timezone.utc)
+    merged = {}
+    offset = ""
+    for page in range(max(1, int(max_pages))):
+        if page > 0 and gap > 0:
+            time.sleep(gap)
+        params = {"type": "video"}
+        if offset:
+            params["offset"] = offset
+        r = client.get("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all", params=params)
+        j = r.json() if "json" in r.headers.get("content-type", "") else {}
+        _bili_check_risk(r, j, f"feed/all:p{page + 1}")
+        r.raise_for_status()
+        data = j.get("data") or {}
+        raw_items = data.get("items") or []
+        parsed = parse_bilibili_feed_items(raw_items, max_age_days=max_age_days, now=now)
+        for mid, lst in parsed.items():
+            merged.setdefault(mid, []).extend(lst)
+        if not data.get("has_more") or not data.get("offset") or not raw_items:
+            break
+        last_ts = int(((raw_items[-1].get("modules") or {}).get("module_author") or {}).get("pub_ts") or 0)
+        if last_ts and max_age_days and now - datetime.fromtimestamp(last_ts, tz=timezone.utc) > timedelta(days=max_age_days):
+            break
+        offset = str(data["offset"])
+    return merged
 
 
 def to_simplified(text):
@@ -205,16 +326,39 @@ def _enrich_youtube_transcripts(items, allow_asr=False, skip_urls=None):
             it["transcript_source"] = tag
 
 
-def fetch_source(src, w, use_samples=False, skip_urls=None):
+def fetch_source(src, w, use_samples=False, skip_urls=None, bili_cache=None):
     """返回条目列表;任何失败抛异常,由调用方记录(失败必须可见)。"""
     limit, age = w["per_source_limit"], w["max_age_days"]
     ch = src["channel"]
     ch_type = ch["type"]
-    meta_only = ch_type in ("youtube_rss", "podcast_rss")
+    meta_only = ch_type in ("youtube_rss", "podcast_rss", "bilibili_space")
     if use_samples:
         data = (ROOT / src["sample"]).read_bytes()
         return parse_feed_bytes(data, limit, None, fetch_page=False)
     try:
+        if ch_type == "bilibili_space":
+            cache = bili_cache if bili_cache is not None else {}
+            if "_error" in cache:
+                raise cache["_error"]
+            if "by_mid" not in cache:
+                cookie = _bili_cookie()
+                if not cookie:
+                    err = RuntimeError("未设置环境变量 BILIBILI_COOKIE，无法采集 B 站源")
+                    cache["_error"] = err
+                    raise err
+                gap = float(w.get("bilibili_gap", 2.0))
+                pages = int(w.get("bilibili_feed_pages", 2))
+                try:
+                    with httpx.Client(headers=_bili_headers(cookie), timeout=15.0, follow_redirects=True) as client:
+                        cache["wbi_keys"] = _bili_wbi_keys(client)
+                        if gap > 0:
+                            time.sleep(gap)
+                        cache["by_mid"] = fetch_bilibili_following(client, max_age_days=age, max_pages=pages, gap=gap)
+                except Exception as e:
+                    cache["_error"] = e
+                    raise
+            uid = _bili_uid(ch)
+            return list((cache.get("by_mid") or {}).get(uid, []))[:limit]
         if ch_type in ("rss", "youtube_rss", "podcast_rss"):
             items = parse_feed_bytes(_http(ch["url"]).content, limit, age, fetch_page=not meta_only, skip_urls=skip_urls)
             if ch_type == "youtube_rss":
