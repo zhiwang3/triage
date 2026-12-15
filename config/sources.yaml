@@ -128,13 +128,14 @@ sources:
     sample: samples/anthropic_yt.xml
   - id: wen_junyan_yt
     name: 温竣岩 (YouTube)
-    status: enabled
+    status: paused
     primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UC8GGKZyDgPblVS9_2YG-9PA"}
     sample: samples/wen_junyan_yt.xml
+    note: 近 14 天 0 产出，已由对应 B 站源替代
   - id: wushi_caijing_yt
     name: 巫师财经 (YouTube)
     status: enabled
@@ -147,22 +148,24 @@ sources:
     sample: samples/wushi_caijing_yt.xml
   - id: fenxishi_boden_yt
     name: 分析师宁辉Boden (YouTube)
-    status: enabled
+    status: paused
     primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCguNyhKsMZWaUEnMmua2Vgw"}
     sample: samples/fenxishi_boden_yt.xml
+    note: 近 14 天 0 产出，已由对应 B 站源替代
   - id: cls_tongxue_yt
     name: CLS同学 (YouTube)
-    status: enabled
+    status: paused
     primary_domain: 1
     is_primary: false
     purpose: research
     kind: video
     channel: {type: youtube_rss, url: "https://www.youtube.com/feeds/videos.xml?channel_id=UCHk2-K818lPr6bxjwERfUDg"}
     sample: samples/cls_tongxue_yt.xml
+    note: 近 14 天 0 产出，已由对应 B 站源替代
   - id: guoji_qiju_yt
     name: 国际棋局 (YouTube)
     status: enabled
@@ -247,6 +250,73 @@ sources:
     sample: samples/fashan_shu_yt.xml
 
   # ============================================================
+  # 二点五、已启用 · B 站视频源（7 个，基于本地 .env 只读 Cookie 关注动态流）
+  # ============================================================
+  - id: wen_junyan_bili
+    name: 温竣岩 (Bilibili)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "2026173074", url: "https://space.bilibili.com/2026173074"}
+    sample: samples/wen_junyan_yt.xml
+  - id: nie_huihua_bili
+    name: 聂辉华教授 (Bilibili)
+    status: enabled
+    primary_domain: 2
+    is_primary: true
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "2016841403", url: "https://space.bilibili.com/2016841403"}
+    sample: samples/bilibili_sample.xml
+  - id: cls_tongxue_bili
+    name: CLS同学 (Bilibili)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "1575688490", url: "https://space.bilibili.com/1575688490"}
+    sample: samples/cls_tongxue_yt.xml
+  - id: fenxishi_boden_bili
+    name: 分析师Boden (Bilibili)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "383350110", url: "https://space.bilibili.com/383350110"}
+    sample: samples/fenxishi_boden_yt.xml
+  - id: xuanzheng
+    name: 铉铮 (Bilibili)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: bilibili_space, uid: "36882126", url: "https://space.bilibili.com/36882126"}
+    sample: samples/bilibili_sample.xml
+  - id: yishui_zhexia
+    name: 一水遮夏 (Bilibili)
+    status: enabled
+    primary_domain: 2
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "143619", url: "https://space.bilibili.com/143619"}
+    sample: samples/bilibili_sample.xml
+  - id: wang_yikuai
+    name: 王一快 (Bilibili)
+    status: enabled
+    primary_domain: 2
+    is_primary: false
+    purpose: consume
+    kind: video
+    channel: {type: bilibili_space, uid: "46394862", url: "https://space.bilibili.com/46394862"}
+    sample: samples/bilibili_sample.xml
+
+  # ============================================================
   # 三、休息区（独立预算，不入分级矩阵；仅使用清单内放松类大咖）
   # ============================================================
   - id: rest_99pi
@@ -263,26 +333,8 @@ sources:
 
   # ============================================================
   # 四、待接入 / 难源清单（status: pending，不参与自动采集，走手动转发或后续阶段）
-  # 说明：B站无官方 RSS 且匿名接口触发 412/-799 限流；公众号/抖音/小红书属第四阶段难源。
+  # 说明：其余公众号/抖音/小红书/知乎属封闭平台，当前走手动转发；已启用的 B 站源见二点五节。
   # ============================================================
-  - id: wen_junyan_bili
-    name: 温竣岩 (Bilibili)
-    status: pending
-    primary_domain: 1
-    is_primary: false
-    purpose: research
-    kind: video
-    channel: {type: bilibili_space, url: "https://space.bilibili.com/2026173074"}
-    note: 已有 YouTube 官方 RSS (wen_junyan_yt) 启用，B站留作备选
-  - id: nie_huihua_bili
-    name: 聂辉华教授 (Bilibili)
-    status: pending
-    primary_domain: 2
-    is_primary: true
-    purpose: research
-    kind: video
-    channel: {type: bilibili_space, url: "https://space.bilibili.com/2016841403"}
-    note: B站无官方 RSS，建议走手动转发
   - id: zhou_xiaobing_bili
     name: 周小冰 (Bilibili)
     status: pending
@@ -291,7 +343,7 @@ sources:
     purpose: consume
     kind: video
     channel: {type: bilibili_space, url: "https://space.bilibili.com/1891055028"}
-    note: B站无官方 RSS，建议走手动转发
+    note: B站留作备选，当前未纳入首批启用
   - id: fashan_shu_bili
     name: 法山叔 (Bilibili)
     status: pending
@@ -338,7 +390,7 @@ sources:
     purpose: consume
     kind: video
     channel: {type: manual, url: ""}
-    note: 小红书/抖音/B站，当前走手动转发
+    note: 小红书/抖音/B站，缺 UID 暂留 pending
   - id: huang_zhizhong
     name: 黄执中
     status: pending
@@ -366,33 +418,6 @@ sources:
     kind: video
     channel: {type: manual, url: ""}
     note: 抖音/B站封闭平台，当前走手动转发
-  - id: xuanzheng
-    name: 铉铮
-    status: pending
-    primary_domain: 1
-    is_primary: false
-    purpose: consume
-    kind: video
-    channel: {type: manual, url: ""}
-    note: B站/抖音封闭平台，当前走手动转发
-  - id: yishui_zhexia
-    name: 一水遮夏
-    status: pending
-    primary_domain: 2
-    is_primary: false
-    purpose: research
-    kind: video
-    channel: {type: manual, url: ""}
-    note: B站/小红书封闭平台，当前走手动转发
-  - id: wang_yikuai
-    name: 王一快
-    status: pending
-    primary_domain: 2
-    is_primary: false
-    purpose: consume
-    kind: video
-    channel: {type: manual, url: ""}
-    note: B站/抖音封闭平台，当前走手动转发
   - id: zhongjin_dianjing
     name: 中金点睛
     status: pending

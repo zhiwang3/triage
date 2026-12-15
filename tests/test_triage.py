@@ -1152,6 +1152,24 @@ def test_bili_caption_l2_upgrade_and_skip_urls(store, monkeypatch):
     assert len(sub_calls) == before_calls
 
 
+def test_bili_sources_yaml_config_and_paused_yt():
+    from pathlib import Path
+    srcs = {s["id"]: s for s in load_sources()}
+    bili_ids = [
+        "wen_junyan_bili", "nie_huihua_bili", "cls_tongxue_bili",
+        "fenxishi_boden_bili", "xuanzheng", "yishui_zhexia", "wang_yikuai",
+    ]
+    for sid in bili_ids:
+        s = srcs[sid]
+        assert s["status"] == "enabled"
+        assert s["channel"]["type"] == "bilibili_space"
+        assert str(s["channel"].get("uid", "")).isdigit()
+        assert (Path(__file__).resolve().parent.parent / s["sample"]).exists()
+    for yt_id in ("wen_junyan_yt", "cls_tongxue_yt", "fenxishi_boden_yt"):
+        assert srcs[yt_id]["status"] == "paused"
+    assert srcs["malaoshi_dili"]["status"] == "pending"
+
+
 
 
 
