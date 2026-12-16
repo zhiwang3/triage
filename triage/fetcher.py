@@ -448,7 +448,7 @@ def fetch_source(src, w, use_samples=False, skip_urls=None, bili_cache=None):
             uid = _bili_uid(ch)
             items = [dict(x) for x in (cache.get("by_mid") or {}).get(uid, [])[:limit]]
             need_sub = [it for it in items if not (skip_urls and it.get("url") in skip_urls)]
-            if need_sub:
+            if need_sub and not src.get("rest"):
                 cookie = _bili_cookie()
                 if not cookie:
                     err = RuntimeError("未设置环境变量 BILIBILI_COOKIE，无法采集 B 站源")

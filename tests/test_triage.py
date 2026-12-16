@@ -79,8 +79,8 @@ def test_pipeline_samples(store):
 def test_phase2_merge_video_and_rest(store):
     ann = OfflineAnnotator()
     w2 = dict(W, max_annotate_per_run=30)
-    # 临时启用 stratechery/bloomberg_yt/rest_99pi 专门测试跨来源事件合并与休息区
-    srcs = [dict(s, status="enabled") if s["id"] in ("stratechery", "bloomberg_yt", "rest_99pi") else s for s in load_sources()]
+    # 临时启用 stratechery/bloomberg_yt 专门测试跨来源事件合并与休息区
+    srcs = [dict(s, status="enabled") if s["id"] in ("stratechery", "bloomberg_yt") else s for s in load_sources()]
     r = run_window(store, ann, "morning", use_samples=True, today="2026-11-25", sources=srcs, w=w2)
     assert r["failed"] == []
     # stratechery / bloomberg_yt / sharp_tech_pod 报道同一半导体出口政策事件,应发生跨来源合并
@@ -1152,22 +1152,65 @@ def test_bili_caption_l2_upgrade_and_skip_urls(store, monkeypatch):
     assert len(sub_calls) == before_calls
 
 
-def test_bili_sources_yaml_config_and_paused_yt():
+def test_bili_sources_yaml_config_and_paused_yt(monkeypatch):
+    from datetime import datetime, timezone
     from pathlib import Path
+    from triage import fetcher
+
     srcs = {s["id"]: s for s in load_sources()}
-    bili_ids = [
+    bili_main = [
         "wen_junyan_bili", "nie_huihua_bili", "cls_tongxue_bili",
-        "fenxishi_boden_bili", "xuanzheng", "yishui_zhexia", "wang_yikuai",
+        "fenxishi_boden_bili", "xuanzheng", "yishui_zhexia",
+        "jingji_yanjiushi", "doria_bili",
     ]
-    for sid in bili_ids:
+    bili_rest = ["wang_yikuai", "liushen_leilei", "hongdou_xifan", "daimao_yu", "xingwu"]
+    for sid in bili_main + bili_rest:
         s = srcs[sid]
         assert s["status"] == "enabled"
         assert s["channel"]["type"] == "bilibili_space"
         assert str(s["channel"].get("uid", "")).isdigit()
         assert (Path(__file__).resolve().parent.parent / s["sample"]).exists()
-    for yt_id in ("wen_junyan_yt", "cls_tongxue_yt", "fenxishi_boden_yt"):
+    for sid in bili_rest:
+        assert srcs[sid].get("rest") is True
+    for sid in bili_main:
+        assert not srcs[sid].get("rest")
+    for yt_id in ("wen_junyan_yt", "cls_tongxue_yt", "fenxishi_boden_yt", "doria_yt"):
         assert srcs[yt_id]["status"] == "paused"
+    assert "rest_99pi" not in srcs
     assert srcs["malaoshi_dili"]["status"] == "pending"
+
+    # rest: true bilibili_space skips subtitle view/player requests
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    calls = []
+
+    class _Resp:
+        def __init__(self, payload):
+            self.status_code = 200
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+        def json(self): return self._payload
+        def raise_for_status(self): pass
+
+    class _RestClient:
+        def __init__(self, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url, **kw):
+            calls.append(url)
+            if "nav" in url:
+                return _Resp({"code": 0, "data": {"wbi_img": {"img_url": "https://x/" + "a" * 32 + ".png", "sub_url": "https://x/" + "b" * 32 + ".png"}}})
+            if "feed/all" in url:
+                return _Resp({"code": 0, "data": {"has_more": False, "items": [
+                    {"modules": {"module_author": {"mid": 46394862, "pub_ts": now_ts}, "module_dynamic": {"major": {"archive": {"bvid": "BV1rest11111", "title": "休息区视频", "desc": "轻松闲聊"}}}}}
+                ]}})
+            raise AssertionError(f"rest source must not call {url}")
+
+    monkeypatch.setenv("BILIBILI_COOKIE", "SESSDATA=ok")
+    monkeypatch.setattr(fetcher.httpx, "Client", _RestClient)
+    w_test = dict(W, max_age_days=7, bilibili_gap=0.0, bilibili_feed_pages=1)
+    res = fetcher.fetch_source(srcs["wang_yikuai"], w_test, bili_cache={})
+    assert len(res) == 1 and res[0]["bvid"] == "BV1rest11111"
+    assert all("view" not in u and "player" not in u for u in calls)
 
 
 def test_ui_editorial_theme_expanded_sec_and_handles(store):
