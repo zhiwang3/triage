@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>信息源价值评估 · 信息分诊</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>信息源价值评估 · 信息分诊</title>
 {% include "_style.html" %}
 </head><body class="wide">
+{% set active_tab = 'report' %}
 <header class="app-header">
-  <h2>信息源价值评估 · {{today}}</h2>
-  <nav>
+  <div class="hdr-top">
+    <h2>信息源价值评估 · {{today}}</h2>
+    <button type="button" class="m-import-btn" onclick="openImportSheet()">+ 导入</button>
+  </div>
+  <nav class="desktop-nav">
     <a href="/?window=all">今日全部</a>
     {% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
     <a href="/archive">历史/淘汰</a>
@@ -27,4 +31,5 @@
 <td>{% if r.pinned %}置顶来源(不计入一致率){% elif r.fb_n >= min_sample %}可参考{% else %}样本不足(&lt;{{min_sample}}),不下结论{% endif %}</td></tr>
 {% endfor %}</tbody></table>
 </div>
+{% include "_mobile_chrome.html" %}
 </body></html>

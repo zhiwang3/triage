@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>休息区 · 信息分诊</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>休息区 · 信息分诊</title>
 {% include "_style.html" %}
 </head><body>
+{% set active_tab = 'rest' %}
 <header class="app-header">
-  <h2>休息区</h2>
-  <nav>
+  <div class="hdr-top">
+    <h2>休息区</h2>
+    <button type="button" class="m-import-btn" onclick="openImportSheet()">+ 导入</button>
+  </div>
+  <nav class="desktop-nav">
     <a href="/?window=all">今日全部</a>
     {% for k,v in windows.items() %}<a href="/?window={{k}}">{{v.label}} {{v.time}}</a>{% endfor %}
     <a href="/archive">历史/淘汰</a>
@@ -41,4 +45,6 @@ function render(){document.getElementById('used').textContent=Math.floor(sec/60)
  if(sec>=BUDGET)document.getElementById('over').style.display='block';}
 render();
 setInterval(()=>{if(document.visibilityState==='visible'){sec+=10;localStorage.setItem(KEY,String(sec));render();}},10000);
-</script></body></html>
+</script>
+{% include "_mobile_chrome.html" %}
+</body></html>

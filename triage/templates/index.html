@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>信息分诊</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>信息分诊</title>
 {% include "_style.html" %}
 </head><body>
+{% set active_tab = 'index' %}
 <header class="app-header">
-  <h2>个人信息分诊</h2>
-  <nav>
+  <div class="hdr-top">
+    <h2>个人信息分诊</h2>
+    <button type="button" class="m-import-btn" onclick="openImportSheet()">+ 导入</button>
+  </div>
+  <nav class="desktop-nav">
     <a href="/?window=all&date={{date}}" class="{{'on' if window=='all'}}">今日全部</a>
     {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{date}}" class="{{'on' if k==window}}">{{v.label}} {{v.time}}</a>{% endfor %}
     <a href="/archive">历史/淘汰</a>
@@ -15,7 +19,13 @@
   </nav>
 </header>
 
-<details class="manual"><summary>手动转发入口（封闭平台或单篇链接）</summary>
+<div class="win-strip" aria-label="窗口切换">
+  <a href="/?window=all&date={{date}}" class="win-pill {{'on' if window=='all'}}">今日全部</a>
+  {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{date}}" class="win-pill {{'on' if k==window}}">{{v.label}} {{v.time}}</a>{% endfor %}
+</div>
+
+<details class="manual" id="manual-box"><summary>手动导入入口（封闭平台或单篇链接）</summary>
+  <div class="m-sheet-head"><span>导入文章 / 帖子</span><button type="button" class="m-sheet-close" onclick="closeImportSheet()">关闭</button></div>
   <form id="mform" onsubmit="return subManual(event)">
     <input name="url" placeholder="粘贴文章或帖子链接（必填）" required>
     <input name="title" placeholder="标题（选填，留空则自动获取）">
@@ -45,7 +55,7 @@
 {% if not generated %}<div class="warn">本窗口尚未生成。请先运行 <code>python -m triage run --window {{first_win if window=='all' else window}}</code>。</div>
 {% elif not heads and not sec %}<p>今天没有值得看的。</p>{% endif %}
 
-{% if heads %}<div class="sec-title"><span>今日头条（结论 + 理由）</span><span>按推荐指数排序</span></div>{% endif %}
+{% if heads %}<div class="sec-title"><span>今日头条（结论 + 理由）</span><span>触碰标题阅读原文</span></div>{% endif %}
 {% for c in heads %}
 <div class="card" data-id="{{c.id}}">
   <div class="card-top">
@@ -56,41 +66,37 @@
       {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
       <span>{{c.domain_name}} · 半衰期{{c.hl_name}}</span>
     </div>
-    <span class="score-chip {{'high' if c.value_level=='high'}}">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）</span>
   </div>
-  <h3>{{c.title}}</h3>
+  <h3><a class="title-link" href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">{{c.title}}</a></h3>
   <div class="row">{{c.conclusion}}{% if c.number_warning %} <span class="badge badge-L1">⚠ 含未能在原文核实的数字，请以原文为准</span>{% endif %}</div>
   <div class="why-box"><b>为何值得看：</b>{{c.why}}</div>
   {% if c.implication and c.implication != '无需行动' %}<div class="action-box"><b>行动：</b>{{c.implication}}</div>{% endif %}
   {% if c.numbers %}<div class="num"><div class="tag">关键数据原句</div>{% for n in c.numbers[:3] %}<div>· {{n}}</div>{% endfor %}</div>{% endif %}
   <div class="meta">
     <span>{{c.sname}}{{' · 一手' if c.is_primary}}{% if c.n_sources > 1 %} · 另有 {{c.n_sources - 1}} 个来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟</span>
-    <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文 →</a>
   </div>
-  <details class="srcs"><summary>推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）{% if c.event_items %} · 查看全部 {{c.event_items|length}} 个原条目{% endif %}</summary>
+  {% if c.event_items %}
+  <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
     <div class="srcs-body">
-      <div class="tag">{{c.domain_name}} · {{'事实' if c.is_fact else '观点'}} · 半衰期{{c.hl_name}}</div>
-      <div style="margin-top:4px;font-family:var(--font-mono);font-size:12px">{{c.score_parts}}</div>
-      {% if c.event_items %}<ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>{% endif %}
+      <ul>{% for e in c.event_items %}<li>{{e.sname}}：<a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">{{e.title}}</a></li>{% endfor %}</ul>
     </div>
-  </details>
+  </details>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-promote="0" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
 
 {% if sec %}<div class="sec-title"><span>二级条目</span><span>{{sec|length}} 条（默认展开）</span></div>
-{% for c in sec %}<details class="sec" open><summary>{{c.title}} <span class="tag">· {{c.domain_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %} · {{c.sname}}{% if c.n_sources>1 %} 等 {{c.n_sources}} 个来源{% endif %}</span></summary>
+{% for c in sec %}<details class="sec" open><summary><a class="title-link-inline" href="/go/{{c.id}}" target="_blank" onclick="event.stopPropagation();pend({{c.id}}, {{c.title|tojson}})">{{c.title}}</a> <span class="tag">· {{c.domain_name}}{% if c.kind_name %} · {{c.kind_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %} · {{c.sname}}{% if c.n_sources>1 %} 等 {{c.n_sources}} 个来源{% endif %}</span></summary>
   <div class="row">{{c.conclusion}}</div>
   <div class="why-box"><b>为何值得看：</b>{{c.why}}</div>
   {% if c.implication and c.implication != '无需行动' %}<div class="action-box"><b>行动：</b>{{c.implication}}</div>{% endif %}
   <div class="meta">
-    <span>推荐指数 {{c.disp_score}}/100（{{c.score_parts}}）{% if c.n_sources > 1 %} · {{c.n_sources}} 来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟</span>
-    <a href="/go/{{c.id}}" target="_blank" onclick="pend({{c.id}}, {{c.title|tojson}})">阅读原文 →</a>
+    <span>{{c.sname}}{% if c.n_sources > 1 %} · {{c.n_sources}} 来源（{{c.n_research}} 研究型）{% endif %} · 约 {{c.read_minutes}} 分钟</span>
   </div>
   {% if c.event_items %}
   <details class="srcs"><summary>查看全部 {{c.event_items|length}} 个原条目</summary>
     <div class="srcs-body">
-      <ul>{% for e in c.event_items %}<li>{{e.sname}}：{{e.title}} <a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">原文</a></li>{% endfor %}</ul>
+      <ul>{% for e in c.event_items %}<li>{{e.sname}}：<a href="/go/{{e.id}}" target="_blank" onclick="pend({{e.id}}, {{e.title|tojson}})">{{e.title}}</a></li>{% endfor %}</ul>
     </div>
   </details>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-promote="1" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
@@ -145,4 +151,6 @@ async function subManual(ev){ev.preventDefault();const m=document.getElementById
  const r=await fetch('/submit',{method:'POST',body:new FormData(ev.target)});const d=await r.json();
  if(d.ok){m.textContent='已入库（'+d.tier+'），正在刷新...';location.reload();}else{m.textContent=d.error||'提交失败';}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showPr()});showPr();
-</script></body></html>
+</script>
+{% include "_mobile_chrome.html" %}
+</body></html>

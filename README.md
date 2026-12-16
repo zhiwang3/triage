@@ -33,11 +33,13 @@
 ```
 浏览器打开：**[http://127.0.0.1:8765](http://127.0.0.1:8765)**
 
-- 首页 `/`：支持“今日全部”及早/午/晚窗口、手动转发入口、多来源合并展示、每条卡片附“评分透明”拆解；反馈点击后锁定并支持一键撤销，读后弹窗居中。
-- 历史与淘汰区 `/archive`：永久查看所有历史文章与被淘汰/折叠条目，公开每条的打分公式拆解与淘汰理由，支持关键词搜索和误杀纠偏反馈。
+- 首页 `/`：支持“今日全部”及早/午/晚窗口、手动导入入口、多来源合并展示、触碰标题直跳原文；反馈点击后锁定并支持一键撤销，读后弹窗居中。
+- 历史与淘汰区 `/archive`：永久查看所有历史文章与被淘汰/折叠条目（支持日期、关键词检索、误杀纠偏与详情折叠查看）。
+- 周校准 `/weekly`：中/长半衰期周精选、固定抽查 10 条淘汰条目与周漏看率统计。
 - 休息区 `/rest`：独立放松入口，只列标题、不进分级、每次最多 10 条、每日默认限时 30 分钟。
-- 来源评估 `/report`：查看各来源的条目分布与系统判断一致率（反馈不足 10 条时明确标出“不下结论”）。
+- 来源评估 `/report`：查看各来源的条目分布与系统判断一致率（反馈不足 5 条时明确标出“不下结论”）。
 - 日历提醒 `/reminders.ics`：导入系统日历接收轻量窗口提醒。
+- 健康检查 `/healthz`：检查本地 Web 服务与 SQLite 数据库连通状态。
 - **博主置顶**：在 `config/sources.yaml` 中给任意来源加上 `pinned: true`，其动态将强制进入头条。
 
 ---
@@ -94,3 +96,23 @@
 .\scripts\setup_windows_tasks.ps1 -MorningTime "07:15" -NoonTime "12:00" -EveningTime "20:30"
 .\scripts\setup_windows_tasks.ps1 -Remove
 ```
+
+---
+
+## 6. iPhone 移动端、Tailscale 内网与 Windows 开机自启
+
+- **安全与端口设计**：本地服务仅监听 `127.0.0.1`（默认 `8765`，被占时自动顺延空闲端口并记录至 `data/server.port`），不暴露公网。通过 `tailscale serve` 的独立 HTTPS 端口 `8443` 映射到本机当前监听端口，绝不占用或覆盖宿主机 `443` 端口上的已有服务。
+- **一键启动并同步 Tailscale 反代**（幂等，自动探测 `/healthz`）：
+```powershell
+.\scripts\start_triage_tailscale.ps1
+```
+- **注册当前用户开机自启动（无需管理员权限，自动恢复服务与 `8443` 反代）**：
+```powershell
+.\scripts\install_autostart.ps1
+```
+- **卸载开机自启动**（如需同时关闭 `8443` 反代可加 `-DisableTailscale`）：
+```powershell
+.\scripts\uninstall_autostart.ps1
+.\scripts\uninstall_autostart.ps1 -DisableTailscale
+```
+- **iPhone Safari 添加到主屏幕**：手机开启 Tailscale 后在 Safari 访问 `https://<你的Tailscale机器名>:8443`，点底部分享按钮选择「添加到主屏幕」，即可全屏使用（底部固定 4 项 Tab：`今日 / 周校准 / 休息 / 菜单`，支持后台切回自动同步最新状态）。

@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>周度校准 · 信息分诊</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>周度校准 · 信息分诊</title>
 {% include "_style.html" %}
 </head><body>
+{% set active_tab = 'weekly' %}
 <header class="app-header">
-  <h2>周度校准 · {{week}}</h2>
-  <nav>
+  <div class="hdr-top">
+    <h2>周度校准 · {{week}}</h2>
+    <button type="button" class="m-import-btn" onclick="openImportSheet()">+ 导入</button>
+  </div>
+  <nav class="desktop-nav">
     <a href="/?window=all&date={{today}}">今日全部</a>
     {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{today}}">{{v.label}} {{v.time}}</a>{% endfor %}
     <a href="/archive">历史/淘汰</a>
@@ -57,7 +61,6 @@
       {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
       <span>{{c.sname}} · {{c.domain_name}} · 半衰期{{c.hl_name}}</span>
     </div>
-    {% if c.disp_score %}<span class="score-chip {{'high' if c.value_level=='high'}}">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）</span>{% endif %}
   </div>
   <div class="card-title"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
   {% if c.conclusion %}<div class="row">{{c.conclusion}}</div>{% endif %}
@@ -65,7 +68,7 @@
 </div>
 {% endfor %}
 
-<div class="sec-title"><span>漏看抽查（本周淘汰/溢出固定抽样 {{sample_items|length}} 条）</span><span>直接反馈</span></div>
+<div class="sec-title"><span>漏看抽查（本周淘汰/溢出固定抽样 {{sample_items|length}} 条）</span><span>触碰标题读原文</span></div>
 <p class="tag">每周抽查 10 条淘汰/溢出文章；直接在此标注反馈，刷新后更新上方周漏看率。</p>
 {% if not sample_items %}<p class="tag">本周暂无淘汰或溢出条目可抽查。</p>{% endif %}
 {% for c in sample_items %}
@@ -77,13 +80,11 @@
       {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
       <span>{{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}</span>
     </div>
-    {% if c.disp_score %}<span class="score-chip">{{c.disp_score}}/100（{{c.level_cn}}）</span>{% endif %}
   </div>
   <div class="card-title"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
   {% if c.conclusion %}<div class="row">{{c.conclusion}}</div>{% endif %}
   {% if c.why %}<div class="why-box"><b>为何值得看：</b>{{c.why}}</div>{% endif %}
-  {% if c.score_parts %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}</div>
-  {% elif c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
+  {% if c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
@@ -117,4 +118,5 @@ async function undoFb(id){
   if(d.ok) renderFb(id,'');
 }
 </script>
+{% include "_mobile_chrome.html" %}
 </body></html>

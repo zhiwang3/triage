@@ -1,10 +1,14 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>历史与淘汰区 · 信息分诊</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>历史与淘汰区 · 信息分诊</title>
 {% include "_style.html" %}
 </head><body>
+{% set active_tab = 'archive' %}
 <header class="app-header">
-  <h2>历史与淘汰透明区</h2>
-  <nav>
+  <div class="hdr-top">
+    <h2>历史与淘汰透明区</h2>
+    <button type="button" class="m-import-btn" onclick="openImportSheet()">+ 导入</button>
+  </div>
+  <nav class="desktop-nav">
     <a href="/?window=all&date={{today}}">今日全部</a>
     {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{today}}">{{v.label}} {{v.time}}</a>{% endfor %}
     <a href="/archive" class="on">历史/淘汰</a>
@@ -15,7 +19,7 @@
   </nav>
 </header>
 
-<p class="tag">所有历史文章与被淘汰条目均永久保留在此，公开每条的打分拆解与去向，方便你抽查“有没有误杀”。</p>
+<p class="tag">所有历史文章与被淘汰条目均永久保留在此，触碰标题即可阅读原文并纠偏。</p>
 
 <form class="bar" method="get" action="/archive">
   <a href="/archive?status=dropped&q={{q}}&date={{date}}" class="{{'on' if status=='dropped'}}">被淘汰/折叠/未展示</a>
@@ -37,13 +41,16 @@
       {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
       <span>{{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}</span>
     </div>
-    {% if c.disp_score %}<span class="score-chip {{'high' if c.value_level=='high'}}">{{c.disp_score}}/100（{{c.level_cn}}）</span>{% endif %}
   </div>
   <div class="card-title"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
   {% if c.conclusion %}<div class="row">{{c.conclusion}}</div>{% endif %}
   {% if c.why %}<div class="why-box"><b>为何值得看：</b>{{c.why}}</div>{% endif %}
-  {% if c.score_parts %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>
-  {% elif c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
+  {% if c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
+  {% if c.score_parts %}
+  <details class="srcs"><summary>查看淘汰详情</summary>
+    <div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}{% if c.model_name %} · 模型 {{c.model_name}} ({{c.prompt_version}}){% endif %}</div>
+  </details>
+  {% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
 </div>
 {% endfor %}
@@ -80,4 +87,5 @@ async function undoFb(id){
   if(d.ok) renderFb(id,'');
 }
 </script>
+{% include "_mobile_chrome.html" %}
 </body></html>

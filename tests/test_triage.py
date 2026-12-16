@@ -213,9 +213,9 @@ def test_feedback_undo_and_archive_transparency(store):
     arch = c.get(f"/archive?status=dropped&date={today}").text
     assert "推荐指数" in arch and "相关度" in arch and "尚未分配窗口" in arch and "offline:rule" in arch and "v3.2b" in arch
     assert "暂无条目" in c.get("/archive?status=dropped&date=2099-01-01").text
-    # 今日全部视图
+    # 今日全部视图（按定制不再显示打分拆解）
     all_html = c.get(f"/?window=all&date={today}").text
-    assert "今日全部" in all_html and "推荐指数" in all_html
+    assert "今日全部" in all_html and "推荐指数" not in all_html
     # 反馈锁定 + 软撤销(数据库保留历史行且 revoked=1)
     iid = store.q("SELECT item_id FROM placement WHERE tier='headline' LIMIT 1")[0]["item_id"]
     r_fb = c.post("/feedback", data={"item_id": iid, "kind": "worth"})
@@ -1246,6 +1246,39 @@ def test_ui_editorial_theme_expanded_sec_and_handles(store):
     ]:
         r = c.get(path)
         assert r.status_code == 200 and token in r.text
+
+
+def test_mobile_pwa_healthz_m1_nav_and_title_links(store):
+    from triage.web import create_app
+
+    store.sync_sources([
+        {"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": True, "purpose": "research", "kind": "text", "rest": False},
+    ])
+    iid = store.add_item("s1", "https://e.test/m1/1", "Mobile Title Box", "2026-12-16T08:00:00", "body " * 20, "hm11", 4)
+    store.x(
+        "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (iid, 1, 0, 1, "long", 85.0, "high", "结论", "理由", "无需行动", "[]", 0, 0, 0, 0, "v3.2b", 4, 4),
+    )
+    store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (iid, "2026-12-16", "morning", "headline", 0, ""))
+
+    c = TestClient(create_app(store, W))
+    hz = c.get("/healthz")
+    assert hz.status_code == 200 and hz.json()["ok"] is True
+
+    mf = c.get("/manifest.webmanifest")
+    assert mf.status_code == 200 and mf.json()["display"] == "standalone"
+    assert c.get("/icon.svg").status_code == 200
+
+    res = c.get("/?window=morning&date=2026-12-16")
+    assert res.headers.get("cache-control") == "no-store"
+    html = res.text
+    assert 'apple-mobile-web-app-capable' in html
+    assert 'class="m-tabs"' in html
+    for tok in ("今日", "周校准", "休息", "菜单", "+ 导入", f'href="/go/{iid}"'):
+        assert tok in html
+    assert "阅读原文 →" not in html
+    assert "转发" not in html
 
 
 

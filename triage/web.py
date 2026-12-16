@@ -8,7 +8,7 @@ from datetime import date as date_cls, datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import merge, pipeline, report as report_mod, scorer
@@ -75,6 +75,46 @@ def create_app(store=None, weights=None, annotator=None):
     w = weights or load_weights()
     aw = active_windows(w)
     app = FastAPI(title="个人信息分诊助手")
+
+    @app.middleware("http")
+    async def no_store_html(request: Request, call_next):
+        resp = await call_next(request)
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/healthz")
+    def healthz():
+        store.q("SELECT 1")
+        return {"ok": True, "db": "ok", "ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return JSONResponse(
+            {
+                "name": "个人信息分诊",
+                "short_name": "信息分诊",
+                "start_url": "/?window=all",
+                "display": "standalone",
+                "background_color": "#faf8f4",
+                "theme_color": "#faf8f4",
+                "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+            },
+            media_type="application/manifest+json",
+        )
+
+    @app.get("/icon.svg")
+    def icon_svg():
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+            '<rect width="128" height="128" rx="28" fill="#1c1917"/>'
+            '<rect x="20" y="24" width="88" height="80" rx="10" fill="#faf8f4"/>'
+            '<rect x="32" y="38" width="64" height="10" rx="4" fill="#9a3412"/>'
+            '<rect x="32" y="58" width="64" height="8" rx="4" fill="#1c1917"/>'
+            '<rect x="32" y="74" width="44" height="8" rx="4" fill="#6b655d"/>'
+            '</svg>'
+        )
+        return Response(svg, media_type="image/svg+xml")
 
     def enrich(rows):
         ids = [r["id"] for r in rows]

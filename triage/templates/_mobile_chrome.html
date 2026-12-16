@@ -1,0 +1,90 @@
+<div id="sync-toast" role="status" aria-live="polite"></div>
+
+<nav class="m-tabs" aria-label="移动端主导航">
+  <a href="/?window=all&date={{today or date or ''}}" class="m-tab {{'on' if active_tab=='index'}}"><span class="ico">◫</span><span>今日</span></a>
+  <a href="/weekly" class="m-tab {{'on' if active_tab=='weekly'}}"><span class="ico">◎</span><span>周校准</span></a>
+  <a href="/rest" class="m-tab {{'on' if active_tab=='rest'}}"><span class="ico">☕</span><span>休息</span></a>
+  <button type="button" class="m-tab {{'on' if active_tab in ('archive','report')}}" onclick="openMenuSheet()"><span class="ico">☰</span><span>菜单</span></button>
+</nav>
+
+<div id="menu-sheet" class="m-sheet-bg" onclick="if(event.target===this)closeMenuSheet()">
+  <div class="m-sheet">
+    <div class="m-sheet-title"><span>全部页面与工具</span><button type="button" class="m-sheet-close" onclick="closeMenuSheet()">关闭</button></div>
+    <div class="m-menu-list">
+      <a href="/archive" class="m-menu-item {{'on' if active_tab=='archive'}}"><span>历史 / 淘汰透明区</span><span>→</span></a>
+      <a href="/report" class="m-menu-item {{'on' if active_tab=='report'}}"><span>来源评估</span><span>→</span></a>
+      <a href="/reminders.ics" class="m-menu-item"><span>日历提醒（.ics）</span><span>↓</span></a>
+      <button type="button" class="m-menu-item" onclick="closeMenuSheet();openImportSheet()"><span>+ 导入文章 / 帖子</span><span>↗</span></button>
+    </div>
+  </div>
+</div>
+
+<script>
+function openMenuSheet(){const el=document.getElementById('menu-sheet'); if(el) el.classList.add('open');}
+function closeMenuSheet(){const el=document.getElementById('menu-sheet'); if(el) el.classList.remove('open');}
+function openImportSheet(){
+  const box=document.getElementById('manual-box');
+  if(!box){location.href='/?window=all#import'; return;}
+  box.open=true;
+  box.classList.add('m-open');
+  const inp=box.querySelector('input[name="url"]');
+  if(inp) setTimeout(()=>inp.focus(),50);
+}
+function closeImportSheet(){
+  const box=document.getElementById('manual-box');
+  if(box){box.classList.remove('m-open'); box.open=false;}
+}
+if(location.hash==='#import'){setTimeout(openImportSheet,60);}
+
+(function(){
+  let hiddenAt=0, wasOffline=!navigator.onLine, syncing=false;
+  const toast=document.getElementById('sync-toast');
+  function showToast(msg,isErr){
+    if(!toast) return;
+    toast.textContent=msg;
+    toast.classList.toggle('err',!!isErr);
+    toast.classList.add('show');
+  }
+  function hideToast(){if(toast) toast.classList.remove('show');}
+  function isBusy(){
+    if(localStorage.getItem('pending')) return true;
+    const active=document.activeElement;
+    if(active && active.closest('#mform')) return true;
+    const box=document.getElementById('manual-box');
+    if(box && box.classList.contains('m-open')) return true;
+    return false;
+  }
+  async function syncNow(force){
+    if(syncing) return;
+    if(!force && isBusy()) return;
+    syncing=true;
+    showToast('正在同步最新状态…',false);
+    try{
+      const r=await fetch('/healthz',{cache:'no-store'});
+      if(r.ok){
+        wasOffline=false;
+        location.reload();
+        return;
+      }
+      wasOffline=true;
+      showToast('服务暂不可达，恢复后将自动同步',true);
+    }catch{
+      wasOffline=true;
+      showToast('网络未连接，恢复后将自动同步',true);
+    }finally{
+      syncing=false;
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden'){
+      hiddenAt=Date.now();
+    }else if(document.visibilityState==='visible'){
+      const awayMs=hiddenAt ? (Date.now()-hiddenAt) : 0;
+      if(wasOffline || awayMs>=15000) syncNow(false);
+    }
+  });
+  window.addEventListener('pageshow',(ev)=>{if(ev.persisted) syncNow(false);});
+  window.addEventListener('online',()=>{if(wasOffline) syncNow(true); else hideToast();});
+  window.addEventListener('offline',()=>{wasOffline=true; showToast('网络已断开，恢复后将自动同步',true);});
+})();
+</script>
