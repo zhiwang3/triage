@@ -1170,6 +1170,41 @@ def test_bili_sources_yaml_config_and_paused_yt():
     assert srcs["malaoshi_dili"]["status"] == "pending"
 
 
+def test_ui_editorial_theme_expanded_sec_and_handles(store):
+    from triage.web import create_app
+
+    store.sync_sources([
+        {"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 2, "is_primary": True, "purpose": "research", "kind": "text", "rest": False},
+        {"id": "r1", "name": "R1", "status": "enabled", "primary_domain": 0, "is_primary": False, "purpose": "relax", "kind": "text", "rest": True},
+    ])
+    for idx in range(2):
+        iid = store.add_item("s1", f"https://e.test/ui/{idx}", f"UI Card {idx}", "2026-12-16T08:00:00", "body " * 20, f"hui{idx}", 4)
+        tier = "headline" if idx == 0 else "secondary"
+        store.x(
+            "INSERT INTO card(item_id,domain,is_action,is_fact,half_life,value_score,value_level,conclusion,why,implication,numbers_json,number_warning,structural,emotional,offline,prompt_version,relevance,depth) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (iid, 2, 0, 1, "long", 85.0 - idx * 25, "high" if idx == 0 else "mid", "结论", "理由", "无需行动", "[]", 0, 0, 0, 0, "v3.2b", 4, 4),
+        )
+        store.x("INSERT INTO placement(item_id,run_date,window,tier,rank,slot_tag) VALUES(?,?,?,?,?,?)", (iid, "2026-12-16", "morning", tier, 0, ""))
+    store.add_item("r1", "https://e.test/ui/rest", "Rest Item", "2026-12-16T08:00:00", "relax", "hrestui", 2, is_rest=True)
+
+    c = TestClient(create_app(store, W))
+    idx_html = c.get("/?window=morning&date=2026-12-16").text
+    assert "--bg:#faf8f4" in idx_html
+    assert '<details class="sec" open>' in idx_html
+    for handle in ('id="mform"', 'id="modal-bg"', 'id="postread"', 'id="pr-title"', 'data-id="', 'id="fb-'):
+        assert handle in idx_html
+
+    for path, token in [
+        ("/archive", "--bg:#faf8f4"),
+        ("/weekly", "--bg:#faf8f4"),
+        ("/rest", 'id="used"'),
+        ("/report", 'class="table-wrap"'),
+    ]:
+        r = c.get(path)
+        assert r.status_code == 200 and token in r.text
+
+
 
 
 

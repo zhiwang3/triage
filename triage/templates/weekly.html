@@ -1,43 +1,39 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>周度校准 · 信息分诊</title>
-<style>
-body{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#222;background:#fafaf7}
-nav{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:12px}
-nav a{color:#555;text-decoration:none}nav a.on{font-weight:600;color:#000;border-bottom:2px solid #333}
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.bar a{padding:3px 10px;border:1px solid #ccc;border-radius:4px;text-decoration:none;color:#444;font-size:13px}
-.summary{background:#fff;border:1px solid #e3e3dc;border-radius:8px;padding:12px 14px;margin:12px 0}
-.warn{background:#fff4e0;border:1px solid #f0d49a;border-radius:6px;padding:10px 14px;margin:12px 0}
-.card{background:#fff;border:1px solid #e3e3dc;border-radius:8px;padding:12px 14px;margin:10px 0}
-.tag{font-size:12px;color:#666}.score{font-size:12px;color:#374151;background:#f3f4f6;padding:4px 8px;border-radius:4px;margin:6px 0}
-.fb{margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.fb button{border:1px solid #ccc;background:#fff;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:12px}
-.fb .recorded{font-size:12px;color:#2b6b3f;background:#edf7ef;border:1px solid #b7dfc1;padding:2px 8px;border-radius:4px}
-.fb .undo{border:none;background:none;color:#666;text-decoration:underline;cursor:pointer;font-size:12px}
-.fb .rsn{font-size:12px;color:#666;margin-left:2px}
-h3{margin:20px 0 8px}
-</style></head><body>
-<h2>周度校准 · {{week}}</h2>
-<nav>
-  <a href="/?window=all&date={{today}}">今日全部</a>
-  {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{today}}">{{v.label}} {{v.time}}</a>{% endfor %}
-  <a href="/archive">历史/淘汰</a>
-  <a href="/weekly" class="on">周校准</a>
-  <a href="/rest">休息区</a>
-  <a href="/report">来源评估</a>
-  <a href="/reminders.ics">日历提醒</a>
-</nav>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>周度校准 · 信息分诊</title>
+{% include "_style.html" %}
+</head><body>
+<header class="app-header">
+  <h2>周度校准 · {{week}}</h2>
+  <nav>
+    <a href="/?window=all&date={{today}}">今日全部</a>
+    {% for k,v in windows.items() %}<a href="/?window={{k}}&date={{today}}">{{v.label}} {{v.time}}</a>{% endfor %}
+    <a href="/archive">历史/淘汰</a>
+    <a href="/weekly" class="on">周校准</a>
+    <a href="/rest">休息区</a>
+    <a href="/report">来源评估</a>
+    <a href="/reminders.ics">日历提醒</a>
+  </nav>
+</header>
 
-<div class="bar">
+<div class="bar" style="justify-content:space-between">
   <span class="tag">周期：{{start_date}} 至 {{end_date}}</span>
-  <a href="/weekly?week={{prev_week}}">上一周（{{prev_week}}）</a>
-  <a href="/weekly?week={{next_week}}">下一周（{{next_week}}）</a>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a href="/weekly?week={{prev_week}}">← 上一周（{{prev_week}}）</a>
+    <a href="/weekly?week={{next_week}}">下一周（{{next_week}}） →</a>
+  </div>
 </div>
 
-<div class="summary">
-  <div><b>周漏看率：</b>{% if miss_fb_total %}{{miss_rate_pct}}%（{{miss_hit}}/{{miss_fb_total}}，抽查样本 {{sample_items|length}} 条）{% else %}暂无反馈（抽查样本 {{sample_items|length}} 条）{% endif %}</div>
-  <div class="tag">口径：抽查样本中标为「值得」或「该进头条」的占比（分母为样本中已有反馈条数）。</div>
-  <div style="margin-top:6px"><b>本周二级区「该进头条」：</b>{{sec_move_up}} 次</div>
+<div class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-label">周漏看率（抽查样本 {{sample_items|length}} 条）</div>
+    <div class="kpi-val">{% if miss_fb_total %}{{miss_rate_pct}}%（{{miss_hit}}/{{miss_fb_total}}）{% else %}暂无反馈{% endif %}</div>
+    <div class="kpi-sub">抽查样本中标为「值得」或「该进头条」的占比</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">本周二级区「该进头条」</div>
+    <div class="kpi-val">{{sec_move_up}} 次</div>
+    <div class="kpi-sub">用于观察头条配额与阈值是否偏严</div>
+  </div>
 </div>
 
 {% if expired_focus %}
@@ -51,27 +47,41 @@ h3{margin:20px 0 8px}
 </div>
 {% endif %}
 
-<h3>周精选（中/长半衰期，最多 10 条）</h3>
+<div class="sec-title"><span>周精选（中/长半衰期，最多 10 条）</span><span>{{picks|length}} 条</span></div>
 {% if not picks %}<p class="tag">本周暂无符合条件的中/长半衰期精选条目。</p>{% endif %}
 {% for c in picks %}
 <div class="card">
-  <div class="tag">{{c.run_date}} · {{c.sname}} · {{c.domain_name}} · 半衰期{{c.hl_name}}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
-  <div style="font-weight:600;margin:4px 0"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
-  {% if c.conclusion %}<div>{{c.conclusion}}</div>{% endif %}
-  {% if c.why %}<div class="tag">为何值得看：{{c.why}}</div>{% endif %}
-  {% if c.disp_score %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）</div>{% endif %}
+  <div class="card-top">
+    <div class="badges">
+      <span>{{c.run_date}}</span>
+      {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
+      <span>{{c.sname}} · {{c.domain_name}} · 半衰期{{c.hl_name}}</span>
+    </div>
+    {% if c.disp_score %}<span class="score-chip {{'high' if c.value_level=='high'}}">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）</span>{% endif %}
+  </div>
+  <div class="card-title"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
+  {% if c.conclusion %}<div class="row">{{c.conclusion}}</div>{% endif %}
+  {% if c.why %}<div class="why-box"><b>为何值得看：</b>{{c.why}}</div>{% endif %}
 </div>
 {% endfor %}
 
-<h3>漏看抽查（本周淘汰/溢出固定抽样 {{sample_items|length}} 条）</h3>
+<div class="sec-title"><span>漏看抽查（本周淘汰/溢出固定抽样 {{sample_items|length}} 条）</span><span>直接反馈</span></div>
 <p class="tag">每周抽查 10 条淘汰/溢出文章；直接在此标注反馈，刷新后更新上方周漏看率。</p>
 {% if not sample_items %}<p class="tag">本周暂无淘汰或溢出条目可抽查。</p>{% endif %}
 {% for c in sample_items %}
 <div class="card">
-  <div class="tag">{{c.run_date}} · <b>{{c.tier_reason}}</b> · {{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}{% if c.depth_badge %} · {{c.depth_badge}}{% endif %}</div>
-  <div style="font-weight:600;margin:4px 0"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
-  {% if c.conclusion %}<div>{{c.conclusion}}</div>{% endif %}
-  {% if c.why %}<div class="tag">为何值得看：{{c.why}}</div>{% endif %}
+  <div class="card-top">
+    <div class="badges">
+      <span>{{c.run_date}}</span>
+      <span class="badge badge-kind">{{c.tier_reason}}</span>
+      {% if c.depth_badge %}<span class="badge badge-{{c.depth_level or 'kind'}}">{{c.depth_badge}}</span>{% endif %}
+      <span>{{c.sname}} · {{c.domain_name}}{% if c.hl_name %} · 半衰期{{c.hl_name}}{% endif %}</span>
+    </div>
+    {% if c.disp_score %}<span class="score-chip">{{c.disp_score}}/100（{{c.level_cn}}）</span>{% endif %}
+  </div>
+  <div class="card-title"><a href="/go/{{c.id}}" target="_blank">{{c.title}}</a></div>
+  {% if c.conclusion %}<div class="row">{{c.conclusion}}</div>{% endif %}
+  {% if c.why %}<div class="why-box"><b>为何值得看：</b>{{c.why}}</div>{% endif %}
   {% if c.score_parts %}<div class="score">推荐指数 {{c.disp_score}}/100（{{c.level_cn}}）= {{c.score_parts}}</div>
   {% elif c.status_badge %}<div class="score">{{c.status_badge}}</div>{% endif %}
   <div class="fb" id="fb-{{c.id}}" data-recorded="{{c.my_fb}}" data-fbid="{{c.my_fb_id}}" data-kind="{{c.my_fb_kind}}" data-reason="{{c.my_fb_reason}}"></div>
