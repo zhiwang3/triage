@@ -1,118 +1,233 @@
-# 个人信息分诊助手 (Personal Information Triage Assistant)
+# Personal Information Triage Assistant
 
-以**注意力保护**为核心的个人信息分诊系统：按领域、半衰期和价值分级，只把值得看的内容在固定窗口（早/午/晚）以“结论+理由”卡片交付给您。
+English | [简体中文](./README.zh-CN.md)
 
----
+This local Python application collects articles, videos, and podcasts from configured sources. It scores each item with an LLM or a deterministic offline rule stub, and delivers a capped set of cards across fixed reading windows.
 
-## 1. 快速上手
+## Requirements
 
-### 1.1 依赖安装与自动化测试
+- Windows with PowerShell (for the bundled automation scripts) or any OS with Python 3.10+
+- Virtual environment at `.venv` with packages from `requirements.txt`
+- Optional API credentials in `.env` for live annotation and Bilibili feeds
+
+## Quick start
+
+### Install dependencies and run tests
+
+Install the Python dependencies and run the test suite from the repository root.
+
 ```powershell
 .\.venv\Scripts\pip install -r requirements.txt
 .\.venv\Scripts\python -m pytest -q
 ```
 
-### 1.2 两种运行模式
+### Run in offline mode
 
-#### 模式 A：离线演示模式（无需 API Key，无需联网）
+Use offline mode to test the pipeline and web UI without API keys or external network calls. Sample feeds live in `samples/`.
+
 ```powershell
 .\.venv\Scripts\python -m triage run --window morning --samples --offline
 .\.venv\Scripts\python -m triage run --window noon --samples --offline
 .\.venv\Scripts\python -m triage run --window evening --samples --offline
+.\.venv\Scripts\python -m triage serve --offline
 ```
 
-#### 模式 B：真实联网分诊模式（联网采集 + Gemini 标注）
-在根目录 `.env` 中写入 `GEMINI_API_KEY=你的真实Key`（或当前终端设置 `$env:GEMINI_API_KEY`），再运行：
+Open `http://127.0.0.1:8765` in your browser. If port `8765` is busy, `triage serve` selects the next free loopback port (up to 20 attempts) and records the port in `data/server.port`.
+
+### Run in live mode
+
+1. Create `.env` in the repository root (listed in `.gitignore`).
+2. Add `GEMINI_API_KEY=<your-key>` to `.env`.
+3. Run a window fetch and annotation pass, then start the server.
+
+```powershell
+.\.venv\Scripts\python -m triage run --window morning
+.\.venv\Scripts\python -m triage serve
+```
+
+## Configure environment variables
+
+`triage/config.py` loads `.env` automatically with `os.environ.setdefault`, so variables already set in your shell take precedence. Never commit `.env` or print credential values in logs.
+
+- `GEMINI_API_KEY`. API key for Gemini annotation. Required unless you pass `--offline` or select an `openai:` model.
+- `GEMINI_MODEL`. Primary Gemini model name. Defaults to `gemini-flash-latest`.
+- `GEMINI_FALLBACK_MODEL`. Backup Gemini model used after transient errors. Defaults to `gemini-flash-lite-latest`.
+- `OPENAI_API_KEY`. API key for OpenAI-compatible providers used with `--model openai:<model>` or `eval`.
+- `OPENAI_BASE_URL`. Base URL for the OpenAI-compatible endpoint. Defaults to `https://api.openai.com/v1`.
+- `OPENAI_MODEL`. Default model name for OpenAI-compatible calls. Defaults to `deepseek-chat`.
+- `BILIBILI_COOKIE`. Read-only Bilibili cookie string used by `bilibili_space` sources in `config/sources.yaml`. Keep this value only in `.env`. Follow each target uploader on that account so the `feed/all` endpoint returns their videos.
+- `TRIAGE_DATA`. Directory that stores `triage.db`, `server.port`, and `reports/`. Defaults to `data/`.
+- `TRIAGE_PORT`. Default port for `triage serve` when you omit `--port`. Defaults to `8765`.
+
+## CLI reference
+
+Run commands with `.\.venv\Scripts\python -m triage <command>`.
+
+### `run`
+
+Fetches enabled sources, annotates pending items, merges duplicate events, and writes window placements.
+
 ```powershell
 .\.venv\Scripts\python -m triage run --window morning
 ```
 
-### 1.3 启动 Web 页面
-```powershell
-.\.venv\Scripts\python -m triage serve
-```
-浏览器打开：**[http://127.0.0.1:8765](http://127.0.0.1:8765)**
+- `--window`. Required. Window name from `active_windows` in `config/weights.yaml` (`morning`, `noon`, or `evening` by default).
+- `--samples`. Reads fixture feeds from `samples/` instead of fetching over the network.
+- `--offline`. Uses `OfflineAnnotator` instead of calling an LLM. Also selected automatically when `--samples` is set without `--model` or `GEMINI_API_KEY`.
+- `--model SPEC`. Overrides the annotator. Accepts `offline`, `gemini:<model>`, or `openai:<model>`.
+- `--force`. Re-runs a window even when placements already exist for today.
 
-- 首页 `/`：支持“今日全部”及早/午/晚窗口、手动导入入口、多来源合并展示、触碰标题直跳原文；反馈点击后锁定并支持一键撤销，读后弹窗居中。
-- 历史与淘汰区 `/archive`：永久查看所有历史文章与被淘汰/折叠条目（支持日期、关键词检索、误杀纠偏与详情折叠查看）。
-- 周校准 `/weekly`：中/长半衰期周精选、固定抽查 10 条淘汰条目与周漏看率统计。
-- 休息区 `/rest`：独立放松入口，只列标题、不进分级、每次最多 10 条、每日默认限时 30 分钟。
-- 来源评估 `/report`：查看各来源的条目分布与系统判断一致率（反馈不足 5 条时明确标出“不下结论”）。
-- 日历提醒 `/reminders.ics`：导入系统日历接收轻量窗口提醒。
-- 健康检查 `/healthz`：检查本地 Web 服务与 SQLite 数据库连通状态。
-- **博主置顶**：在 `config/sources.yaml` 中给任意来源加上 `pinned: true`，其动态将强制进入头条。
+The command prints a Python dict with these keys:
 
----
+- `skipped`. Present and `True` if the window already ran today without `--force`.
+- `failed`. List of `(source_id, error)` tuples for sources that failed to fetch.
+- `new`. Count of newly inserted items.
+- `annotate_failed`. Count of items whose annotation failed. Includes `last_annotate_error` when non-zero, and `aborted` after 3 consecutive failures.
+- `deferred`. Count of pending items left over after hitting `max_annotate_per_run`.
+- `headlines`, `classic`, `carryover`, `secondary`, `overflow`, `merged`. Placement counts for the run.
 
-## 2. 窗口说明（--window）
+### `serve`
 
-| 参数 | 对应时段 | 投递时间 | 窗口内容定位 | 配额上限 |
-| :--- | :--- | :--- | :--- | :--- |
-| `--window morning` | **早间精选** | 07:30 | 隔夜重要事项、今日行动项、近期焦点 | 头条约 7 条，预计 7–10 分钟 |
-| `--window noon` | **午间速览** | 12:30 | 当日新增的高价值、短半衰期内容 | 头条约 3 条，预计 3 分钟内 |
-| `--window evening` | **晚间深读** | 21:00 | 深度长文、方法论（中长半衰期）、回顾总结 | 头条约 5 条，预计 10 分钟 |
+Starts the FastAPI web server bound strictly to `127.0.0.1`.
 
-> 同一天同一窗口重复运行会自动跳过；如需重跑，加 `--force`。
-> 视频与播客（第二阶段）目前只采集标题与简介，默认不进头条，卡片会标明“仅基于标题与简介”。
+- `--port PORT`. Explicit loopback port. Exits with an error if the port is unavailable. When omitted, reads `TRIAGE_PORT` (default `8765`) and falls back to the next free port.
+- `--offline`. Uses `OfflineAnnotator` for manual submissions on `POST /submit`.
 
----
+### `doctor`
 
-## 3. 终端打印输出详解
+Runs a 4-layer self-check covering 5 checks: `sources`, `ai_api`, `backlog`, `task_logs`, and `service` (`/healthz`). Exits `0` when no check reports `fail`, and `1` otherwise.
 
-```python
-{'failed': [], 'new': 12, 'annotate_failed': 0, 'deferred': 0, 'headlines': 7, 'secondary': 5, 'overflow': 0, 'merged': 2}
-```
+- `--offline`. Skips live source, egress IP, and AI API network probes.
+- `--json`. Prints structured JSON instead of plain text.
+- `--days N`. Number of recent days to inspect in `data/reports/task_*.log`. Defaults to `3`.
+- `--port PORT`. Specific loopback port to probe for `/healthz`. Defaults to `data/server.port`, then `8765` and `8766`.
 
-| 字段 | 含义 |
-| :--- | :--- |
-| `failed` | 采集失败的来源及原因（同时显示在首页顶部，绝不静默失败） |
-| `new` | 本次新抓取并去重入库的条目数 |
-| `annotate_failed` | 模型标注失败数（失败时会附带 `last_annotate_error` 显示具体报错） |
-| `deferred` | 超出单次标注上限（默认 12 条）、留待下次运行继续标注的条数 |
-| `headlines` / `secondary` / `overflow` | 本次窗口入选头条数 / 二级折叠数 / 超出配额未展示数 |
-| `merged` | 与同事件合并、不重复占坑的条目数 |
+### `report`
 
----
+Builds a source value report from the database, prints Markdown, and saves `data/reports/source_report_YYYYMMDD.md`.
 
-## 4. 其它实用命令
+### `eval`
 
-- **生成信息源价值评估报告（Markdown）**：`.\.venv\Scripts\python -m triage report`
-- **多模型对比评测**：`.\.venv\Scripts\python -m triage eval --models gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest --limit 8`（支持任意 OpenAI 兼容模型，配置 `OPENAI_API_KEY` + `OPENAI_BASE_URL` 后传 `openai:deepseek-chat` 等）
-- **导出个人阅读与反馈日志**：`.\.venv\Scripts\python -m triage export`
-- **一键清除个人阅读日志与反馈**：`.\.venv\Scripts\python -m triage clear-personal`
+Evaluates multiple annotator models on sampled local articles and saves `data/reports/model_eval_YYYYMMDD.md`.
 
----
+- `--models SPEC_LIST`. Comma-separated model specs. Defaults to `gemini:gemini-flash-latest,gemini:gemini-flash-lite-latest`.
+- `--limit N`. Number of sampled items. Defaults to `8`.
 
-## 5. 日常零摩擦使用（Windows 快捷脚本）
+### `benchmark`
 
-- **一键启动并打开网页**：直接双击 `scripts/open_triage.bat`（若 `8765` 端口未启动则最小化拉起服务端，并自动打开 `/?window=all` 查看今日全部已生成窗口）。
-- **一键手动触发分诊**：直接双击 `scripts/run_now.bat`（按当前时间自动选择 `morning` / `noon` / `evening` 窗口并打印终端结果；命令行也可传参如 `.\scripts\run_now.bat evening --force`）。
-- **注册每日定时自动分诊**（默认早 `07:00` / 午 `12:00` / 晚 `20:30`，运行日志存至 `data/reports/task_*.log`）：
+Runs offline regression scoring against `data/golden_set.json` and saves `data/reports/benchmark_YYYYMMDD_HHMM.md`.
+
+- `--model SPEC`. Model spec to test. Defaults to Gemini.
+- `--hard-only`. Evaluates only positive samples and prior `high` false positives.
+- `--delay SECONDS`. Wait time between requests. Defaults to `4.2`.
+
+### `export` and `clear-personal`
+
+- `export`. Writes the `feedback` and `usage_log` tables to `data/export_YYYYMMDD.json`.
+- `clear-personal`. Deletes all rows from `feedback` and `usage_log`.
+
+## HTTP routes and web UI
+
+HTML responses include `Cache-Control: no-store` so mobile browsers reload fresh state after returning from the background.
+
+### Pages and read endpoints
+
+- `GET /`. Main triage view. Accepts `window` (`morning`, `noon`, `evening`, or `all`) and `date` (`YYYY-MM-DD`). Click a card title box to open the source through `/go/{item_id}`. Use **+ 导入** to open the manual import form.
+- `GET /archive`. Historical and dropped item view. Accepts `status` (`dropped`, `shown`, or `all`), `date` (`YYYY-MM-DD`), and `q` (keyword search). The daily `dropped` view is capped at `archive_daily_limit`. Keyword search returns up to `120` rows.
+- `GET /weekly`. Weekly calibration view. Accepts `week` (`YYYY-Www`). Shows up to 10 medium or long half-life picks, a deterministic 10-item dropped or overflow sample with miss-rate stats, the secondary `move_up` count, and expired `focus` entries.
+- `GET /rest`. Independent rest zone for `rest: true` sources. Applies `rest_limit` and `rest_budget_minutes` without scoring or placement.
+- `GET /report`. Source value evaluation table.
+- `GET /healthz`. Health endpoint that queries SQLite and returns `{"ok": true, "db": "ok", "ts": "..."}`.
+- `GET /manifest.webmanifest` and `GET /icon.svg`. PWA manifest and icon for iPhone Safari **Add to Home Screen**.
+- `GET /reminders.ics`. Daily `text/calendar` reminders for active windows.
+- `GET /go/{item_id}`. Records a `click` row in `usage_log` and returns a `307` redirect to the item URL. Rejects non-HTTP schemes with `400`.
+
+### Write endpoints
+
+- `POST /submit`. Manual import form fields `url`, `title`, `text`, `window`, and `date`. Fetches article HTML when `text` is empty. Rejects text shorter than 40 characters.
+- `POST /feedback`. Form fields `item_id`, `kind`, and optional `reason`. Valid `kind` values are `worth`, `neutral`, `not_needed`, `move_up`, `post_read_worth`, `post_read_neutral`, and `post_read_not`.
+- `POST /feedback/{feedback_id}/reason`. Updates the optional `reason` and recomputes `signal_type`.
+- `DELETE /feedback/{item_id}`. Soft-revokes the latest active feedback row (`revoked=1`).
+
+## Configuration reference
+
+### `config/weights.yaml`
+
+- Scoring weights: `relevance_weight`, `depth_weight`, `structural_bonus`, `multi_source_bonus`, `emotional_penalty`.
+- Level thresholds: `level.high`, `level.mid`.
+- Windows: `active_windows` (subset of `windows` keys) and `windows` (`morning`, `noon`, and `evening`, each with `label`, `time`, `headlines`, and `minutes`). When `active_windows` contains 1 window, `triage/config.py` sums headline quotas and minutes across all defined windows.
+- Caps and pacing: `secondary`, `rest_budget_minutes`, `rest_limit`, `archive_daily_limit`, `max_age_days`, `per_source_limit`, `bilibili_gap`, `bilibili_feed_pages`, `max_annotate_per_run`, `annotate_delay`, `carryover_days`, `evening_classic_slots`.
+
+### `config/goals.yaml`
+
+- Metadata: `version`, `review_quarter`.
+- Domain mapping: `coarse_domains` (4 domains: `1` macro and finance, `2` industry and business, `3` AI and workflow, `4` cognition and methods) and `legacy_domain_map`.
+- Scoring prompt inputs: `goals` (4 core targets) and `mute_rules` (4 explicit down-rank rules).
+- Temporary topics: `focus` list items with `title`, `criteria`, and `deadline` (`YYYY-MM-DD`). Active items append `+f` to `prompt_version`. Expired items appear on `/weekly`.
+
+### `config/sources.yaml`
+
+Entries under `sources` define each feed with these fields:
+
+- `id`, `name`, `status` (`enabled`, `paused`, or `pending`).
+- `primary_domain` (optional coarse domain number), `is_primary`, `purpose`, `kind` (`text`, `video`, or `podcast`).
+- Optional flags: `pinned: true` forces items into headline eligibility. `rest: true` routes items to `/rest` and skips Bilibili caption fetches.
+- `channel`: supports `rss`, `html_list`, `youtube_rss`, `podcast_rss`, `bilibili_space`, and `manual`.
+- Optional `fallback` feed config and `sample` path for `--samples`.
+
+## Windows scripts, Tailscale, and iPhone access
+
+All bundled scripts live in `scripts/`.
+
+- `scripts/open_triage.bat`. Starts `triage serve` minimized if the port in `data/server.port` (default `8765`) is not listening, then opens `http://127.0.0.1:<port>/?window=all`.
+- `scripts/run_now.bat [window] [flags]`. Picks `morning` (before 12:00), `noon` (12:00 to 17:59), or `evening` (18:00 and later) when you omit `window`, then runs `python -m triage run`.
+- `scripts/setup_windows_tasks.ps1`. Registers Windows Task Scheduler jobs (`TriageMorning`, `TriageNoon`, `TriageEvening`) that append logs to `data/reports/task_morning.log`, `data/reports/task_noon.log`, and `data/reports/task_evening.log`. Accepts `-MorningTime "07:00"`, `-NoonTime "12:00"`, `-EveningTime "20:30"`, and `-Remove`.
+- `scripts/start_triage_tailscale.ps1`. Idempotently starts the server on `127.0.0.1`, verifies `/healthz`, and maps `tailscale serve --https=8443` to the bound loopback port without modifying port `443`. Accepts `-HttpsPort 8443`, `-DefaultPort 8765`, and `-NoTailscale`.
+- `scripts/install_autostart.ps1`. Writes `TriageAutoStart.vbs` into your Windows Startup folder (no administrator rights required) and runs `scripts/start_triage_tailscale.ps1`. Accepts `-HttpsPort 8443` and `-DefaultPort 8765`.
+- `scripts/uninstall_autostart.ps1`. Deletes `TriageAutoStart.vbs`. Accepts `-HttpsPort 8443` and `-DisableTailscale` (turns off `tailscale serve` on that HTTPS port).
+
+### Install daily scheduled tasks
+
 ```powershell
 .\scripts\setup_windows_tasks.ps1
 ```
-如需修改时间或卸载定时任务：
+
+To customize times or remove the tasks:
+
 ```powershell
 .\scripts\setup_windows_tasks.ps1 -MorningTime "07:15" -NoonTime "12:00" -EveningTime "20:30"
 .\scripts\setup_windows_tasks.ps1 -Remove
 ```
 
----
+### Enable private Tailscale access and iPhone PWA
 
-## 6. iPhone 移动端、Tailscale 内网与 Windows 开机自启
+1. Run the autostart installer (which also starts the server and configures Tailscale HTTPS on port `8443`):
 
-- **安全与端口设计**：本地服务仅监听 `127.0.0.1`（默认 `8765`，被占时自动顺延空闲端口并记录至 `data/server.port`），不暴露公网。通过 `tailscale serve` 的独立 HTTPS 端口 `8443` 映射到本机当前监听端口，绝不占用或覆盖宿主机 `443` 端口上的已有服务。
-- **一键启动并同步 Tailscale 反代**（幂等，自动探测 `/healthz`）：
-```powershell
-.\scripts\start_triage_tailscale.ps1
-```
-- **注册当前用户开机自启动（无需管理员权限，自动恢复服务与 `8443` 反代）**：
 ```powershell
 .\scripts\install_autostart.ps1
 ```
-- **卸载开机自启动**（如需同时关闭 `8443` 反代可加 `-DisableTailscale`）：
+
+2. Connect Tailscale on your iPhone and open `https://<your-tailscale-host>:8443` in Safari.
+3. Tap **Share**, then tap **Add to Home Screen**.
+
+The mobile layout fixes 4 bottom tabs: **今日**, **周校准**, **休息**, and **菜单**.
+
+To remove autostart and stop the Tailscale port mapping:
+
 ```powershell
-.\scripts\uninstall_autostart.ps1
 .\scripts\uninstall_autostart.ps1 -DisableTailscale
 ```
-- **iPhone Safari 添加到主屏幕**：手机开启 Tailscale 后在 Safari 访问 `https://<你的Tailscale机器名>:8443`，点底部分享按钮选择「添加到主屏幕」，即可全屏使用（底部固定 4 项 Tab：`今日 / 周校准 / 休息 / 菜单`，支持后台切回自动同步最新状态）。
+
+## Troubleshooting
+
+Run the self-check command when fetching or annotation fails.
+
+```powershell
+.\.venv\Scripts\python -m triage doctor
+```
+
+Use `.\.venv\Scripts\python -m triage doctor --offline` to check only local state (`backlog`, `task_logs`, and `service`).
+
+- If `ai_api` reports `400 FAILED_PRECONDITION` (`location is not supported`), switch your system proxy exit node to a Gemini-supported region.
+- If `sources` reports a `404` on an RSS URL, verify the upstream site link or set the source `status` to `paused` in `config/sources.yaml`.
+- `triage/fetcher.py` retries `412`, `429`, `502`, `503`, `504`, and transient `httpx.TransportError` responses with exponential backoff (2 retries by default). It does not retry `404` responses.
