@@ -872,11 +872,11 @@ def test_r4_optional_primary_domain_and_focus_deadline(store, monkeypatch):
     assert llm.current_prompt_version(empty_goals, today="2026-12-13") == "v3.2b"
 
     mixed_goals = dict(base_goals, focus=[
-        {"title": "ActiveFocus", "criteria": "Agent evals", "deadline": "2026-12-20"},
+        {"title": "ActiveFocus", "criteria": "Agent evals", "deadline": "2099-12-31"},
         {"title": "OldFocus", "criteria": "Old topic", "deadline": "2026-12-01"},
     ])
     sp = llm.build_system_prompt(mixed_goals, today="2026-12-13")
-    assert "ActiveFocus" in sp and "2026-12-20" in sp
+    assert "ActiveFocus" in sp and "2099-12-31" in sp
     assert "OldFocus" not in sp
     assert llm.current_prompt_version(mixed_goals, today="2026-12-13") == "v3.2b+f"
     assert [f["title"] for f in expired_focus(mixed_goals, today="2026-12-13")] == ["OldFocus"]
@@ -1279,6 +1279,121 @@ def test_mobile_pwa_healthz_m1_nav_and_title_links(store):
         assert tok in html
     assert "阅读原文 →" not in html
     assert "转发" not in html
+
+
+def test_fetcher_http_exponential_backoff_retries(monkeypatch):
+    import httpx
+    from triage import fetcher
+
+    sleeps = []
+    monkeypatch.setattr(fetcher.time, "sleep", lambda s: sleeps.append(s))
+    fetcher._LAST_REQ.clear()
+
+    class _FakeResp:
+        def __init__(self, code, headers=None, text="ok"):
+            self.status_code = code
+            self.headers = headers or {}
+            self.text = text
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                req = httpx.Request("GET", "https://retry.test/feed")
+                raise httpx.HTTPStatusError(f"HTTP {self.status_code}", request=req, response=httpx.Response(self.status_code, request=req))
+
+    # 503 -> 503 -> 200 succeeds with exponential backoff
+    seq = [_FakeResp(503), _FakeResp(503), _FakeResp(200)]
+    calls = {"n": 0}
+
+    def _get(url, **kw):
+        resp = seq[calls["n"]]
+        calls["n"] += 1
+        return resp
+
+    monkeypatch.setattr(fetcher.httpx, "get", _get)
+    r = fetcher._http("https://retry.test/feed", max_retries=2, backoff_base=2.0, min_interval=0.0)
+    assert r.status_code == 200 and calls["n"] == 3
+    assert sleeps == [2.0, 4.0]
+
+    # 502 / 504 / 429 exhaust retries and raise
+    for code in (502, 504, 429):
+        sleeps.clear()
+        calls["n"] = 0
+        monkeypatch.setattr(fetcher.httpx, "get", lambda url, _c=code, **kw: (calls.__setitem__("n", calls["n"] + 1) or _FakeResp(_c)))
+        with pytest.raises(httpx.HTTPStatusError):
+            fetcher._http("https://retry.test/fail", max_retries=2, backoff_base=1.5, min_interval=0.0)
+        assert calls["n"] == 3 and sleeps == [1.5, 3.0]
+
+    # 404 does NOT retry
+    sleeps.clear()
+    calls["n"] = 0
+    monkeypatch.setattr(fetcher.httpx, "get", lambda url, **kw: (calls.__setitem__("n", calls["n"] + 1) or _FakeResp(404)))
+    with pytest.raises(httpx.HTTPStatusError):
+        fetcher._http("https://retry.test/missing", max_retries=2, backoff_base=1.5, min_interval=0.0)
+    assert calls["n"] == 1 and sleeps == []
+
+    # TransportError retries and succeeds
+    sleeps.clear()
+    calls["n"] = 0
+
+    def _flaky_net(url, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("boom")
+        return _FakeResp(200)
+
+    monkeypatch.setattr(fetcher.httpx, "get", _flaky_net)
+    assert fetcher._http("https://retry.test/net", max_retries=2, backoff_base=1.0, min_interval=0.0).status_code == 200
+    assert calls["n"] == 2 and sleeps == [1.0]
+
+
+def test_doctor_checks_backlog_logs_and_cli_json(store, tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    import sys
+    import time
+    from triage import doctor as doc_mod
+
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    # Clean DB, no logs -> ok (service warn since nothing listening on unused port)
+    res_clean = doc_mod.run_doctor(store, sources=[], check_network=False, data_dir=tmp_path, port=19999)
+    by_name = {c["name"]: c for c in res_clean["checks"]}
+    assert res_clean["ok"] is True
+    assert by_name["backlog"]["status"] == "ok"
+    assert by_name["sources"]["status"] == "ok"
+    assert "PASS" in doc_mod.render_doctor(res_clean)
+
+    # Recent task log with abort + failed item -> task_logs warn, backlog fail, overall ok=False
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    today = time.strftime("%Y-%m-%d")
+    (reports / "task_morning.log").write_text(
+        f"=== {today} 07:00:01 ===\n"
+        "{'failed': [('ziming_jiedu', '404')], 'new': 1, 'annotate_failed': 3, 'aborted': '连续 3 次标注失败'}\n",
+        encoding="utf-8",
+    )
+    store.sync_sources([{"id": "s1", "name": "S1", "status": "enabled", "primary_domain": 1, "is_primary": False, "purpose": "research", "kind": "text", "rest": False}])
+    iid = store.add_item("s1", "https://e.test/doc/1", "Failed Item", today, "body", "hdoc1", 2)
+    store.x("UPDATE item SET ai_status='failed', ai_error='400 FAILED_PRECONDITION' WHERE id=?", (iid,))
+
+    res_bad = doc_mod.run_doctor(store, sources=[], check_network=False, data_dir=tmp_path, port=19999)
+    bad_map = {c["name"]: c for c in res_bad["checks"]}
+    assert res_bad["ok"] is False
+    assert bad_map["backlog"]["status"] == "fail"
+    assert bad_map["task_logs"]["status"] == "warn"
+    assert "FAIL" in doc_mod.render_doctor(res_bad)
+
+    # CLI smoke test against isolated TRIAGE_DATA
+    env = dict(os.environ, TRIAGE_DATA=str(tmp_path / "iso"), GEMINI_API_KEY="dummy", OPENAI_API_KEY="")
+    proc = subprocess.run(
+        [sys.executable, "-m", "triage", "doctor", "--offline", "--json", "--port", "19999"],
+        capture_output=True, text=True, encoding="utf-8", env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    parsed = json.loads(proc.stdout)
+    assert parsed["ok"] is True
+    assert {c["name"] for c in parsed["checks"]} == {"sources", "ai_api", "backlog", "task_logs", "service"}
 
 
 

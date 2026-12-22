@@ -74,7 +74,7 @@ sources:
     is_primary: false
     purpose: research
     kind: text
-    channel: {type: rss, url: "https://wwyy.org/archives/category/guziming/feed/"}
+    channel: {type: html_list, url: "https://wwyy.org/archives/category/guziming/", link_pattern: "^/archives/\\d+\\.html$", base: "https://wwyy.org"}
     sample: samples/guziming.xml
   - id: qstheory
     name: 求是网 (《求是》)
@@ -325,7 +325,15 @@ sources:
     kind: video
     channel: {type: bilibili_space, uid: "3546587456342714", url: "https://space.bilibili.com/3546587456342714"}
     sample: samples/doria_yt.xml
-
+  - id: wushi_caijing_bili
+    name: 巫师财经 (Bilibili)
+    status: enabled
+    primary_domain: 1
+    is_primary: false
+    purpose: research
+    kind: video
+    channel: {type: bilibili_space, uid: "472747194", url: "https://space.bilibili.com/472747194"}
+    sample: samples/bilibili_sample.xml
   # ============================================================
   # 三、休息区（独立预算，不入分级矩阵；仅列标题与链接，跳过字幕抓取）
   # ============================================================

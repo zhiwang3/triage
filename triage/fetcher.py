@@ -242,22 +242,42 @@ def _clean(html):
 _LAST_REQ = {}
 
 
-def _http(url, timeout=20, min_interval=1.2):
-    """按域名限速 + 412/429 礼貌退避一次,绝不绕过反爬。"""
+_RETRY_STATUS = (412, 429, 502, 503, 504)
+
+
+def _retry_delay(resp, attempt, backoff_base):
+    if resp is not None:
+        ra = (resp.headers.get("Retry-After") or "").strip()
+        if ra.isdigit():
+            return min(15.0, max(1.0, float(ra)))
+    return min(15.0, backoff_base * (2 ** attempt))
+
+
+def _http(url, timeout=20, min_interval=1.2, max_retries=2, backoff_base=2.0):
+    """按域名限速 + 412/429/502/503/504 与瞬时网络异常指数退避重试，绝不绕过反爬。"""
     host = urlparse(url).netloc
     gap = min_interval - (time.monotonic() - _LAST_REQ.get(host, 0.0))
     if gap > 0:
         time.sleep(gap)
-    for attempt in range(2):
+    last_exc = None
+    for attempt in range(max_retries + 1):
         _LAST_REQ[host] = time.monotonic()
-        r = httpx.get(url, headers=UA, timeout=timeout, follow_redirects=True)
-        if r.status_code in (412, 429) and attempt == 0:
-            time.sleep(3.0)
+        try:
+            r = httpx.get(url, headers=UA, timeout=timeout, follow_redirects=True)
+        except httpx.TransportError as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                time.sleep(_retry_delay(None, attempt, backoff_base))
+                continue
+            raise
+        if r.status_code in _RETRY_STATUS and attempt < max_retries:
+            time.sleep(_retry_delay(r, attempt, backoff_base))
             continue
         r.raise_for_status()
         return r
-    r.raise_for_status()
-    return r
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"HTTP 请求失败: {url}")
 
 
 def _page_text(url):

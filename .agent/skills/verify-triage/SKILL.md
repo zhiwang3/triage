@@ -53,18 +53,24 @@ Use `scripts/control_triage.py` (`http`, `cli`, `db`) for deterministic real-HTT
 - **Web routes:**
   - `GET /?window=morning` / `GET /?window=noon` / `GET /?window=evening` / `GET /?window=all` (pass explicit `window` so behavior does not depend on local clock before `07:30`).
   - `GET /archive?status=dropped|shown|all&date=YYYY-MM-DD&q=<keyword>`
+  - `GET /weekly?week=YYYY-Www`
   - `GET /rest`
   - `GET /report`
+  - `GET /healthz` (JSON `{"ok": true, "db": "ok", "ts": "..."}`)
+  - `GET /manifest.webmanifest` and `GET /icon.svg` (iPhone Safari PWA standalone install)
   - `GET /go/{item_id}` (returns `307` redirect to external URL and logs `click` in `usage_log`; pass `--no-follow` so verification does not hit external sites).
   - `GET /reminders.ics` (`text/calendar`)
   - `POST /feedback` (`item_id`, `kind` in `worth|neutral|not_needed|move_up|post_read_worth|post_read_neutral|post_read_not`, optional `reason`)
   - `POST /feedback/{feedback_id}/reason` (`reason` in `重复|与我无关|质量差`)
   - `DELETE /feedback/{item_id}` (soft-revokes feedback with `revoked=1`)
   - `POST /submit` (`url`, `title`, `text`, `window`, `date`)
-- **Stable DOM handles:**
-  - Headline cards: `.card[data-id]`
+- **CLI health check:**
+  - `python -m triage doctor --offline --json` (4-layer local self-check: `sources`, `ai_api`, `backlog`, `task_logs`, `service`; omit `--offline` for live source/AI/egress probes; note `bilibili_space` sources require `BILIBILI_COOKIE` in `.env` during live probes and never print secrets).
+- **Stable DOM handles & mobile (`393×852` M1) conventions:**
+  - Headline cards: `.card[data-id]` (title box links directly to `/go/{id}`; no explicit `阅读原文 →` button)
   - Feedback bar per item: `#fb-{item_id}` with `data-recorded`, `data-promote` (`"0"` on headlines, `"1"` on secondary), `data-fbid`, `data-kind`, `data-reason`
-  - Manual submit form: `#mform` (`input[name="url"]`, `input[name="title"]`, `textarea[name="text"]`, submit button `提交分诊`, status `#mmsg`)
+  - Manual submit form: `#mform` (`input[name="url"]`, `input[name="title"]`, `textarea[name="text"]`, submit button `提交分诊`, status `#mmsg`, opened via `+ 导入`)
+  - Mobile bottom navigation (`393×852`): `.m-tabs` fixed 4 items (`今日` / `周校准` / `休息` / `菜单`), `Cache-Control: no-store` on HTML responses
   - Post-read modal (client JS): `#modal-bg`, `#postread`, `#pr-title`
   - Rest zone timer (client JS): `#used`, `#over`
 - **Browser / CDP proof for client-side JS:** `control_triage.py http` exercises the real FastAPI + Jinja2 server over HTTP, but does not execute inline `<script>` handlers. Whenever a change touches client-side JS (inline `.fb` button rendering, post-read `#modal-bg` modal on `visibilitychange`, `#mform` async submit, or `/rest` `localStorage` timer), also drive `http://127.0.0.1:<port>` using Antigravity's `browser` subagent (Chrome DevTools) and capture a screenshot into `proof_dir`.

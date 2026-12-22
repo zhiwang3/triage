@@ -67,6 +67,11 @@ def main():
     bm.add_argument("--delay", type=float, default=4.2, help="每次请求间隔秒数,防 429")
     sub.add_parser("clear-personal", help="一键清除阅读日志与反馈")
     sub.add_parser("export", help="导出反馈与使用日志为 JSON")
+    doc = sub.add_parser("doctor", help="4 层系统自检（信源 / AI / 积压 / 定时日志 / 服务）")
+    doc.add_argument("--offline", action="store_true", help="跳过外网探测（仅查本地库、日志与服务）")
+    doc.add_argument("--json", action="store_true", help="以 JSON 格式输出")
+    doc.add_argument("--days", type=int, default=3, help="检查最近几天的定时任务日志（默认 3）")
+    doc.add_argument("--port", type=int, default=None, help="指定 Web 服务端口（默认自动探测）")
     a = p.parse_args()
     store = Store(DATA_DIR / "triage.db")
 
@@ -130,6 +135,15 @@ def main():
         out.write_text(json.dumps({t: [dict(x) for x in store.q(f"SELECT * FROM {t}")] for t in ("feedback", "usage_log")},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
         print(out)
+    elif a.cmd == "doctor":
+        import json
+        from . import doctor as doc_mod
+        res = doc_mod.run_doctor(store, check_network=not a.offline, days=a.days, data_dir=DATA_DIR, port=a.port)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(doc_mod.render_doctor(res))
+        sys.exit(0 if res["ok"] else 1)
 
 
 if __name__ == "__main__":
